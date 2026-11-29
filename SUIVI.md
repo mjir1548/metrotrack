@@ -838,3 +838,10 @@ Prérequis : Node 26.13+, OpenSSL en ligne de commande, et `sh` (Git Bash sous W
   - Limite découverte : le raccourci « Installer MetroTrack » est refusé par Smart App Control si le zip porte la marque du web. Le LISEZMOI dit de débloquer le zip, et le secours par glisser-déposer fonctionne.
 - Orchestrateur : 772/772, signature de `dist/MetroTrack/MetroTrack.exe` vérifiée (« Valid »).
 - **U8 commitée et poussée** (voir git log ; `dist/` n'est pas versionné).
+
+### 2026-11-29 — Installation réelle sur le PC de l'humain (accord explicite : « Oui, installe-le »)
+
+- Installateur lancé depuis `dist/MetroTrack/` sur le vrai profil Windows : programme dans `%LOCALAPPDATA%\Programs\MetroTrack` (signature `MetroTrack.exe` « Valid »), données dans `%LOCALAPPDATA%\MetroTrack`.
+- Les raccourcis de la démo (`MetroTrack.lnk`, Bureau et menu Démarrer, D-018) sont **remplacés** par ceux de l'application installée (même nom). Ajouts : « Désinstaller MetroTrack » (menu Démarrer) et « MetroTrack (serveur) » (dossier Démarrage).
+- Vérifié : serveur à l'écoute sur https://127.0.0.1:8443, première sauvegarde faite, fenêtre « Bienvenue · MetroTrack » ouverte sur l'assistant. Le code d'installation est dans `%LOCALAPPDATA%\MetroTrack\code-installation.txt` (supprimé une fois l'assistant terminé).
+- La démo (`dev/demo`) est intacte ; elle se lance toujours avec `node tools/lanceur.mjs` ; elle écoute sur un autre port (18443), les deux peuvent tourner ensemble.

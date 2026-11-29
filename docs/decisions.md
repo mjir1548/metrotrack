@@ -412,3 +412,28 @@ Les décisions qui touchent au contrat boîtier ↔ serveur doivent aussi être 
   - `?poste=` présélectionne le poste dans « Ajouter un lecteur » ;
   - la page de clé attend en direct le premier scan du nouveau lecteur.
 - **API** : `GET /api/puces-inconnues` accepte jusqu'à `n=200` et renvoie le nombre de scans de chaque puce.
+
+## D-026 — Assistant de premier lancement, nom du site, comptes dans l'interface (étape U7)
+
+- **Date** : 2026-11-29 · **Statut** : Validée (2026-11-29, « Oui, lance U7 » de l'humain, après l'annonce du petit changement de modèle)
+- **Décision** :
+  - migration 008 : une table `settings` (clé → valeur) avec le nom du site ;
+  - tant qu'aucun compte n'existe, l'application ouvre un assistant :
+    1. le compte : identifiant et mot de passe deux fois, avec indicateur de solidité ;
+    2. le nom du site ;
+    3. les postes ;
+    4. le premier lecteur, qu'on peut passer ;
+    5. « C'est prêt » ;
+  - **la création du premier compte n'est acceptée que depuis le PC lui-même** (connexion locale : 127.0.0.1 / ::1) **et seulement tant qu'aucun compte n'existe**. Partout ailleurs : 404 ;
+  - « Réglages › Comptes » permet à un utilisateur connecté d'ajouter un collègue (identifiant et mot de passe initial) et de désactiver un compte autre que le sien ;
+  - aucun rôle (D-010 inchangée) ; le nom du site s'affiche dans la barre et sur l'accueil.
+- **Raison** : parcours 1 de `docs/ux/carte-et-parcours.md` (l'installation sans manuel ni ligne de commande).
+
+### Compléments D-026 (mise en œuvre U7, 2026-11-29 ; choix du développeur, à valider)
+
+- **Données** : migration 008, table `settings (key, value)` avec une liste de clés fermée par un `CHECK` (`site_name` seulement) et une valeur bornée à 100 caractères. Ligne absente = pas de nom. Changements audités (`settings.update`, avant/après). Le nom est nettoyé comme les noms de postes et de lecteurs.
+- **Assistant** : sans aucun compte (actif ou non), toute page de l'interface redirige vers `/bienvenue`, sauf `/static/*` et les API JSON (déjà 401 sans session). `POST /api/frames` n'est pas concerné. `/bienvenue` ne répond que si l'adresse du socket est exactement `127.0.0.1`, `::1` ou `::ffff:127.0.0.1` et qu'aucun compte n'existe ; sinon 404 (« pas encore configuré » sans compte, page introuvable ensuite). Les étapes 2 à 5 (`/bienvenue/site`, `/postes`, `/lecteurs`, `/pret`) sont des pages ordinaires, avec session obligatoire. Elles restent accessibles plus tard.
+- **Premier compte** : même CSRF que la connexion (Origin + jeton de double soumission `__Host-mt_login_csrf`), même règle et même file argon2 bornée que `user-add`, création atomique (`INSERT … WHERE NOT EXISTS` dans `BEGIN IMMEDIATE`). Le perdant d'envois simultanés est redirigé vers `/login?info=compte`. Le premier compte s'audite lui-même (`user.create`, `user_id` = son propre id, `first: true`).
+- **Réglages** (`/reglages`, menu du compte) : renommer le site ; ajouter un collègue ; désactiver un autre compte (page de confirmation, sessions supprimées dans la même transaction, flux du direct fermés aussitôt). Jamais soi-même ni le dernier compte actif. Audit `user.create` / `user.deactivate` avec l'identifiant seul. Il n'est pas possible de réactiver un compte ni de changer un mot de passe depuis l'interface : hors demande, à ouvrir si besoin.
+- **D-010** : sa phrase « comptes créés uniquement en ligne de commande » est remplacée par D-026. `user-add` reste disponible.
+- **Limite connue** : un relais (proxy inverse) installé sur le PC lui-même ferait paraître locales toutes les connexions. L'architecture n'en prévoit pas (un seul déployable, TLS terminé par le serveur).

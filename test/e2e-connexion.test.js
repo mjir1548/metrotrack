@@ -99,11 +99,25 @@ after(async () => {
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
-test('démarrage sur une base neuve : aucun compte par défaut ; la connexion est refusée', async () => {
+test('démarrage sur une base neuve : aucun compte par défaut ; la connexion mène à l\'assistant, sans session', async () => {
   assert.equal(readDb('SELECT username FROM users').length, 0);
-  const res = await login('admin', 'admin');
-  assert.equal(res.status, 401);
+  // Étape U7 : sans compte, toute page (connexion comprise) mène à l'assistant de premier
+  // lancement ; un envoi du formulaire de connexion n'ouvre aucune session.
+  const page = await send({ path: '/login' });
+  assert.equal(page.status, 303);
+  assert.equal(page.headers.location, '/bienvenue');
+  const res = await send({
+    method: 'POST', path: '/login',
+    headers: { ...FORM_TYPE, Origin: origin }, body: new URLSearchParams({ username: 'admin', password: 'admin' }).toString(),
+  });
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.location, '/bienvenue');
   assert.equal(cookieLine(res, '__Host-mt_session'), undefined);
+  // Le vrai serveur, joint depuis ce PC (127.0.0.1), propose l'assistant.
+  const welcome = await send({ path: '/bienvenue' });
+  assert.equal(welcome.status, 200);
+  assert.match(welcome.body, /Étape 1 sur 5/);
+  assert.equal(readDb('SELECT username FROM users').length, 0);
 });
 
 test('user-add par tube pendant que le serveur tourne, puis parcours complet connexion → accueil → déconnexion', async () => {

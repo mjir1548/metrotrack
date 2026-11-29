@@ -229,8 +229,9 @@ test('correction de localisation sans aucun poste : message explicatif et lien v
   assert.ok(res.body.includes('<a class="bouton" href="/stations/new">Créer un poste</a>'));
   // Liens (sans doublons) : marque et bandeau (Inventaire, Postes, Lecteurs, Puces inconnues ;
   // étape U1), fil d'Ariane (inventaire, fiche), création d'un poste (étape 6). Les ancres de la
-  // page (« Aller au contenu », icônes) ne sont pas des liens vers d'autres pages.
-  assert.deepEqual([...new Set([...res.body.matchAll(/href="([^"]*)"/g)].map((m) => m[1]).filter((h) => !h.startsWith('/static/') && !h.startsWith('#')))].sort(), ['/', '/chips', '/inventaire', '/items/1', '/readers', '/stations', '/stations/new']);
+  // page (« Aller au contenu », icônes) ne sont pas des liens vers d'autres pages. Réglages : menu
+  // du compte (étape U7).
+  assert.deepEqual([...new Set([...res.body.matchAll(/href="([^"]*)"/g)].map((m) => m[1]).filter((h) => !h.startsWith('/static/') && !h.startsWith('#')))].sort(), ['/', '/chips', '/inventaire', '/items/1', '/readers', '/reglages', '/stations', '/stations/new']);
   const before = snapshot();
   const sent = await post('/items/1/location', { station: '1' });
   assert.equal(sent.status, 400);

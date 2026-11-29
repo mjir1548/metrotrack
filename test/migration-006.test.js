@@ -105,7 +105,7 @@ test('migration 006 : base en version 5 avec des données → version 6, donnée
 
     const db = openDb(path);
     try {
-      assert.equal(db.prepare('PRAGMA user_version').get().user_version, 7);
+      assert.equal(db.prepare('PRAGMA user_version').get().user_version, 8);
       assert.equal(dumpTables(db), tablesBefore, 'aucune donnée modifiée');
       assert.equal(dumpView(db), viewBefore, 'vue item_locations identique');
       assert.deepEqual(indexesOnScans(db), [
@@ -148,7 +148,7 @@ test('migration 006 : base en version 5 avec des données → version 6, donnée
       db.close();
     }
     const again = openDb(path); // aucune migration rejouée
-    assert.equal(again.prepare('PRAGMA user_version').get().user_version, 7);
+    assert.equal(again.prepare('PRAGMA user_version').get().user_version, 8);
     assert.equal(indexesOnScans(again).length, 2);
     again.close();
   } finally {

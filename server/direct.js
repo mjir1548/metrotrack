@@ -201,6 +201,14 @@ export function createDirectHub({
       for (const client of [...clients]) if (client.token === token) end(client);
     },
 
+    /**
+     * Ferme aussitôt les flux dont la session n'est plus valide (compte désactivé depuis
+     * « Réglages › Comptes », étape U7), sans attendre le prochain battement de cœur.
+     */
+    closeInvalid() {
+      for (const client of [...clients]) if (!findSession(db, client.token)) end(client);
+    },
+
     /** Numéro du dernier événement publié (ou celui qui précède le premier). Un entier, rien d'autre. */
     get lastId() {
       return nextId - 1;

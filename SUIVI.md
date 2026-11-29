@@ -795,3 +795,13 @@ Prérequis : Node 26.13+, OpenSSL en ligne de commande, et `sh` (Git Bash sous W
 - **Reste au plan** :
   - U7, assistant de premier lancement : premier compte créé dans l'interface et nom du site, ce qui demande un petit changement de modèle ;
   - U8 et U9 : `.exe` et signature, en attente de la décision de l'humain sur la signature.
+
+### 2026-11-29 — Étape U7 lancée : assistant de premier lancement
+- Accord de l'humain → D-026 (Validée) :
+  - migration 008 avec la table `settings` (nom du site) ;
+  - assistant en 5 étapes (compte, site, postes, lecteurs, « C'est prêt ») tant qu'aucun compte n'existe, accessible **seulement depuis le PC lui-même** ;
+  - « Réglages » : renommer le site, ajouter un collègue, désactiver un compte.
+- Agent `dev` lancé.
+- `dev` (U7) : assistant en 5 étapes, migration 008 (`settings`), `server/accounts.js` et `server/settings.js`, page Réglages (site, comptes). Premier compte accepté seulement depuis la boucle locale, atomique, avec la même protection CSRF et la même file argon2 que la connexion. Refus vérifié par une vraie requête depuis l'adresse du réseau local. 732 tests, parcours complet vérifié dans Edge avec et sans JS.
+- Orchestrateur : 732/732 ; capture de l'étape 1 relue.
+- **U7 commitée et poussée** (voir git log). Testeur, `revue-ux` et une **revue sécurité ciblée** lancés en parallèle : l'étape touche la création de comptes, une exception raisonnable à D-022.

@@ -24,6 +24,9 @@ before(async () => {
   db = openDb(join(dir, 'test.db'));
   db.prepare("INSERT INTO stations (id, name, created_at) VALUES (1, 'Poste 1', ?), (2, 'Poste 2', ?)").run(NOW, NOW);
   db.prepare('INSERT INTO readers (id, station_id, aead_key, created_at) VALUES (1, 1, ?, ?)').run(KEY, NOW);
+  // Un compte existe (empreinte factice, jamais vérifiée ici) : sans compte, toute page mène à
+  // l'assistant de premier lancement (étape U7, test/u7-*.test.js), au lieu de la réponse testée ici.
+  db.prepare("INSERT INTO users (username, password_hash, created_at) VALUES ('alice', 'x', ?)").run(NOW);
   db.prepare("INSERT INTO items (id, uid_nfc, name, created_at, updated_at) VALUES (1, '04A1B2C3D4E5F6', 'Multimètre démo', ?, ?)").run(NOW, NOW);
   server = createFrameServer(db, { tls: { cert: certs.cert, key: certs.key }, log: (line) => logs.push(line) });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

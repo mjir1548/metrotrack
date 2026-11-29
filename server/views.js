@@ -18,6 +18,8 @@ import { AIDE } from './aide.js';
 import { HOME_VISIBLE_MOVEMENTS, SILENT_READER_MS } from './accueil.js';
 import { NAV_CHIPS_CAP } from './chips.js';
 import { icon, spriteFor } from './icones.js';
+import { MAX_SITE_NAME_CHARS } from './settings.js';
+import { MIN_PASSWORD_CHARS } from './password.js';
 
 export const BUSY_MESSAGE = 'Trop de connexions en cours. Réessayez dans un instant.';
 // Page de connexion réaffichée parce que son jeton anti-falsification a expiré (web.js, login).
@@ -173,6 +175,7 @@ const SECTION_ITEMS = 'items';
 const SECTION_STATIONS = 'stations';
 const SECTION_READERS = 'readers';
 const SECTION_CHIPS = 'chips';
+const SECTION_SETTINGS = 'settings'; // Réglages (étape U7) : dans le menu du compte, pas dans la barre
 const NAV = [
   ['/', 'Accueil', SECTION_HOME],
   ['/inventaire', 'Inventaire', SECTION_ITEMS],
@@ -232,7 +235,8 @@ ${SHORTCUT_HINT}
 ` : null}<header class="barre">
 <div class="barre-interieur">
 <a class="logo" href="/">${BRAND_CONTENT}</a>
-<nav class="nav" aria-label="Navigation principale">
+${user.site ? html`<p class="barre-site" title="${user.site}"><span class="visuellement-cache">Site : </span>${user.site}</p>
+` : null}<nav class="nav" aria-label="Navigation principale">
 <ul>
 ${NAV.map(([href, label, key]) => navLink(href, label, key === section, exact, key === SECTION_CHIPS ? navChipsCounter(user.chips) : null))}
 </ul>
@@ -244,6 +248,7 @@ ${searchForm}
 <button class="compte-bouton" type="button" title="${user.username}" aria-label="Compte : ${user.username}"><span class="avatar" aria-hidden="true">${initials(user.username)}</span></button>
 <div class="menu-panneau compte-panneau">
 <p class="compte-nom"><span class="visuellement-cache">Connecté en tant que </span><strong>${user.username}</strong></p>
+<a class="menu-item compte-reglages" href="/reglages"${section === SECTION_SETTINGS ? html` aria-current="page"` : null}>${icon('reglages')}Réglages</a>
 <form method="post" action="/logout">
 <input type="hidden" name="csrf" value="${user.csrf}">
 <button class="menu-item compte-sortie" type="submit">Se déconnecter</button>
@@ -1649,19 +1654,21 @@ ${fieldError('name-erreur', error)}</div>`;
  * @param {{stations: {id, name}[], selected?: string, error?: string|null, name?: string, nameError?: string|null}} data
  *   error : erreur sur le poste ; name : saisie du nom à réafficher.
  */
-export function readerFormPage(user, { stations, selected = '', error = null, name = '', nameError = null }) {
-  return appLayout(user, 'Ajouter un lecteur', html`${trail([READERS_TRAIL], 'Ajouter un lecteur')}
+export function readerFormPage(user, { stations, selected = '', error = null, name = '', nameError = null, wizard = false }) {
+  // wizard : ouvert depuis l'assistant de premier lancement (étape U7, « Appairer un lecteur ») ;
+  // le formulaire le transmet (champ assistant) pour que la page de clé ramène à l'assistant.
+  return appLayout(user, 'Ajouter un lecteur', html`${trail(wizard ? [['/bienvenue/lecteurs', 'Installation']] : [READERS_TRAIL], 'Ajouter un lecteur')}
 <div class="entete-page">
-<h1>Ajouter un lecteur</h1>
+<h1>${wizard ? 'Appairer un lecteur' : 'Ajouter un lecteur'}</h1>
 </div>
 ${AIDE.nouveauLecteur}${error === null && nameError === null ? null : html`<p class="erreur" role="alert">Le lecteur n'a pas été créé. Corrigez les champs signalés ci-dessous : votre saisie est conservée.</p>\n`}<form class="formulaire-page" method="post" action="/readers/new">
 <input type="hidden" name="csrf" value="${user.csrf}">
-${readerNameField({ value: name, error: nameError })}
+${wizard ? html`<input type="hidden" name="assistant" value="1">\n` : null}${readerNameField({ value: name, error: nameError })}
 ${readerStationField({ stations, selected, error, help: 'Vous pourrez le changer plus tard.' })}
 <p class="aide">La page suivante affiche la clé à copier dans le boîtier.</p>
 <div class="actions-formulaire">
 <button class="bouton" type="submit">Ajouter le lecteur</button>
-<a class="lien-annuler" href="/readers">Annuler</a>
+<a class="lien-annuler" href="${wizard ? '/bienvenue/lecteurs' : '/readers'}">Annuler</a>
 </div>
 </form>`, readersSection);
 }
@@ -1748,6 +1755,13 @@ ${AIDE.remplacerCle}<div class="panneau panneau-danger">
 </div>`, readersSection);
 }
 
+/** Bouton de sortie de la page de clé : assistant (étape U7), démarrage guidé (U4) ou liste des lecteurs. */
+function keyPageExit(home, wizard) {
+  if (wizard) return html`<a class="bouton" href="/bienvenue/lecteurs">Continuer l'installation</a>`;
+  if (home) return html`<a class="bouton" href="/">Continuer : retour à l'accueil</a>`;
+  return html`<a class="bouton" href="/readers">Retour aux lecteurs</a>`;
+}
+
 /**
  * Page UNIQUE où la clé d'un lecteur est affichée : réponse directe au POST de création ou de
  * remplacement (aucune redirection, aucune URL ne la contient), envoyée avec
@@ -1756,7 +1770,7 @@ ${AIDE.remplacerCle}<div class="panneau panneau-danger">
  *   keyHex : 64 caractères hexadécimaux en minuscules, le format du fichier lu par
  *   tools/simulateur.js --key-file (comme dev/reader-1.key) ; oldId : lecteur remplacé.
  */
-export function readerKeyPage(user, { id, name, station, keyHex, oldId = null, home = false }) {
+export function readerKeyPage(user, { id, name, station, keyHex, oldId = null, home = false, wizard = false }) {
   const reader = { id, name, station_id: station?.id ?? null, station_name: station?.name ?? null };
   const label = readerLabel(reader);
   const done = oldId === null
@@ -1786,7 +1800,7 @@ export function readerKeyPage(user, { id, name, station, keyHex, oldId = null, h
 <p class="texte-doux sans-script">Le premier scan apparaîtra sur <a href="/readers/${id}">la fiche du lecteur</a>.</p>
 </section>
 <div class="actions-formulaire">
-${home ? html`<a class="bouton" href="/">Continuer : retour à l'accueil</a>` : html`<a class="bouton" href="/readers">Retour aux lecteurs</a>`}
+${keyPageExit(home, wizard)}
 </div>`, { ...readersSection, icons: ['valide', 'attention'] });
 }
 
@@ -2254,7 +2268,8 @@ ${chipsToDo(chips, now)}
  */
 export function homePage(user, { counts, onboarding, movements, chips, readers, now, notice = null }) {
   const greeting = greetingName(user.username);
-  const today = formatLongDay(now);
+  // « Laboratoire Lyon-Gerland · samedi 28 novembre » : nom du site (étape U7), s'il est donné.
+  const today = user.site ? `${user.site} · ${formatLongDay(now)}` : formatLongDay(now);
   const options = {
     section: SECTION_HOME, exact: true, search: false,
     icons: ['lecteur', 'main', 'poste', 'puce', 'ajouter', 'associer', 'valide', 'chevron'],
@@ -2311,4 +2326,318 @@ ${readersCard(readers, now)}
 </section>
 </div>
 ${AIDE.accueil}</div>`, options);
+}
+
+// ---------------------------------------------------------------- premier lancement (étape U7)
+// Assistant en cinq étapes (D-026) : compte, site, postes, lecteurs, « C'est prêt ». Une page par
+// étape, chacune utilisable sans script ; app.js ajoute l'indicateur de solidité du mot de passe
+// et la saisie des postes ligne par ligne (Entrée ajoute une ligne).
+
+const WIZARD_STEPS = ['Compte', 'Site', 'Postes', 'Lecteurs', 'C\'est prêt'];
+
+/**
+ * Page de l'assistant : carte centrée large, logo, barre de progression « Étape n sur 5 ».
+ * leave : lien « Terminer plus tard » vers l'accueil (étapes 2 à 4, une fois le compte créé).
+ */
+function wizardLayout(title, step, content, { leave = true } = {}) {
+  const state = (n) => {
+    if (n < step) return 'assistant-pas assistant-pas--fait';
+    return n === step ? 'assistant-pas assistant-pas--courant' : 'assistant-pas';
+  };
+  return documentPage(title, 'page-assistant', html`<main id="contenu" class="seule">
+<div class="carte carte-seule carte-assistant">
+<div class="assistant-entete">
+<p class="logo">${BRAND_CONTENT}</p>
+${leave ? html`<a class="assistant-quitter" href="/">Terminer plus tard</a>\n` : null}</div>
+<div class="assistant-progression">
+<p class="assistant-numero">Étape ${step} sur ${WIZARD_STEPS.length}</p>
+<ol class="assistant-pas-liste" aria-label="Étapes de l'installation">
+${WIZARD_STEPS.map((label, i) => html`<li class="${state(i + 1)}"${i + 1 === step ? html` aria-current="step"` : null}><span class="assistant-pas-trait" aria-hidden="true"></span><span class="assistant-pas-nom">${label}${i + 1 < step ? html`<span class="visuellement-cache"> (fait)</span>` : null}</span></li>
+`)}</ol>
+</div>
+${content}
+</div>
+</main>`, true);
+}
+
+/** Récapitulatif des erreurs en tête de formulaire (le détail est sous chaque champ). */
+const notSaved = (text) => html`<p class="erreur" role="alert">${text}</p>\n`;
+
+/**
+ * Champs d'un nouveau compte (assistant et « Ajouter un collègue ») : identifiant, mot de passe
+ * deux fois. Le mot de passe n'est JAMAIS réaffiché (champs toujours vides). prefix : préfixe des
+ * id. L'indicateur de solidité (data-solidite) et l'état de la confirmation sont remplis par
+ * app.js ; sans script, ils restent cachés et le serveur contrôle seul.
+ */
+function accountFields({ username, errors, prefix = 'compte', usernameHelp, focus = false }) {
+  const id = (name) => `${prefix}-${name}`;
+  return html`<div class="champ">
+<label for="${id('identifiant')}">Identifiant</label>
+<input id="${id('identifiant')}" name="username" value="${username}" maxlength="64" autocomplete="username" autocapitalize="none" spellcheck="false" required${focus ? html` autofocus` : null} aria-describedby="${describedBy(id('identifiant-aide'), id('identifiant-erreur'), errors.username)}"${invalid(errors.username)}>
+<p class="aide" id="${id('identifiant-aide')}">${usernameHelp}</p>
+${fieldError(id('identifiant-erreur'), errors.username)}</div>
+<div class="champ">
+<label for="${id('mdp')}">Mot de passe</label>
+<input id="${id('mdp')}" name="password" type="password" minlength="${MIN_PASSWORD_CHARS}" autocomplete="new-password" required data-solidite="${id('solidite')}" aria-describedby="${describedBy(id('mdp-aide'), id('mdp-erreur'), errors.password)} ${id('solidite')}"${invalid(errors.password)}>
+<p class="aide" id="${id('mdp-aide')}">${MIN_PASSWORD_CHARS} caractères au moins. Une courte phrase est facile à retenir et difficile à deviner.</p>
+<div class="solidite" id="${id('solidite')}" data-niveau="0" aria-live="polite" hidden><span class="solidite-barre" aria-hidden="true"><span></span><span></span><span></span><span></span></span><span class="solidite-texte"></span></div>
+${fieldError(id('mdp-erreur'), errors.password)}</div>
+<div class="champ">
+<label for="${id('confirmation')}">Confirmez le mot de passe</label>
+<input id="${id('confirmation')}" name="confirm" type="password" autocomplete="new-password" required data-confirme="${id('mdp')}" aria-describedby="${describedBy(id('confirmation-etat'), id('confirmation-erreur'), errors.confirm)}"${invalid(errors.confirm)}>
+<p class="confirmation-etat" id="${id('confirmation-etat')}" aria-live="polite" hidden></p>
+${fieldError(id('confirmation-erreur'), errors.confirm)}</div>`;
+}
+
+/**
+ * Étape 1 : bienvenue et premier compte (aucun compte en base, PC local uniquement : web.js).
+ * csrf : jeton de double soumission (comme la connexion) ; message : texte constant ou null.
+ */
+export function welcomePage(csrf, { username = '', errors = {}, message = null } = {}) {
+  const failed = Object.keys(errors).length > 0;
+  return wizardLayout('Bienvenue', 1, html`<h1>Bienvenue&nbsp;!</h1>
+<p class="sous-titre">On va préparer MetroTrack en quelques minutes. Commençons par votre compte&nbsp;: c'est avec lui que vous vous connecterez.</p>
+${message === null ? null : notSaved(message)}${failed ? notSaved('Le compte n\'a pas été créé. Corrigez les champs signalés : l\'identifiant est conservé, le mot de passe est à saisir à nouveau.') : null}<form class="formulaire assistant-formulaire" method="post" action="/bienvenue">
+<input type="hidden" name="csrf" value="${csrf}">
+${accountFields({ username, errors, focus: true, usernameHelp: 'Pour vous connecter. Par exemple claire.martin : lettres sans accent, chiffres, point, tiret ou tiret bas.' })}
+<div class="assistant-actions">
+<button class="bouton" type="submit">Créer mon compte et continuer</button>
+</div>
+</form>
+<p class="aide assistant-note">Vous pourrez ajouter vos collègues ensuite, depuis Réglages.</p>`, { leave: false });
+}
+
+/** Refus de l'assistant : aucun compte, mais la connexion ne vient pas du PC lui-même (404). */
+export function notConfiguredPage() {
+  return cardLayout('Installation en cours', html`<h1>MetroTrack n'est pas encore configuré</h1>
+<p class="sous-titre">Terminez l'installation sur l'ordinateur où il est installé, puis revenez sur cette page.</p>`);
+}
+
+const WIZARD_NOTICES = { compte: 'Compte créé : vous êtes connecté.' };
+
+/** Étape 2 : nom du site (facultatif). */
+export function wizardSitePage(user, { name, error = null, notice = null }) {
+  return wizardLayout('Votre site', 2, html`${noticeFor(WIZARD_NOTICES, notice)}<h1>Comment s'appelle ce lieu&nbsp;?</h1>
+<p class="sous-titre">Son nom s'affichera en haut de chaque page, pour savoir d'un coup d'œil où l'on est.</p>
+${error === null ? null : notSaved('Le nom n\'a pas été enregistré. Corrigez le champ signalé.')}<form class="formulaire assistant-formulaire" method="post" action="/bienvenue/site">
+<input type="hidden" name="csrf" value="${user.csrf}">
+<div class="champ">
+<label for="site">Nom du site <span class="obligatoire">(facultatif)</span></label>
+<input id="site" name="site" value="${name}" maxlength="${MAX_SITE_NAME_CHARS}" autocomplete="off" placeholder="Laboratoire Lyon-Gerland" autofocus aria-describedby="${describedBy('site-aide', 'site-erreur', error)}"${invalid(error)}>
+<p class="aide" id="site-aide">Par exemple «&nbsp;Laboratoire Lyon-Gerland&nbsp;». Vous pourrez le changer dans Réglages.</p>
+${fieldError('site-erreur', error)}</div>
+<div class="assistant-actions">
+<button class="bouton" type="submit">Continuer</button>
+</div>
+</form>`);
+}
+
+// Exemples affichés dans les lignes vides de l'étape « Vos postes ».
+const STATION_EXAMPLES = ['Réception', 'Banc d\'essais', 'Magasin'];
+
+/**
+ * Étape 3 : postes. existing : postes déjà créés ({id, name}) ; rows : lignes à afficher
+ * ({value, error}) ; error : erreur générale (aucun poste saisi).
+ */
+export function wizardStationsPage(user, { existing, rows, error = null }) {
+  const failed = error !== null || rows.some((row) => row.error);
+  const line = (row, i) => html`<div class="assistant-ligne">
+<label class="visuellement-cache" for="poste-${i + 1}">Poste ${i + 1}</label>
+<span class="assistant-ligne-icone" aria-hidden="true">${icon('poste')}</span>
+<input id="poste-${i + 1}" name="poste" value="${row.value}" maxlength="${MAX_STATION_NAME_CHARS}" autocomplete="off" placeholder="${`Par exemple : ${STATION_EXAMPLES[i % STATION_EXAMPLES.length]}`}"${i === 0 && existing.length === 0 ? html` autofocus` : null}${row.error ? html` aria-invalid="true" aria-describedby="poste-${i + 1}-erreur"` : null}>
+${fieldError(`poste-${i + 1}-erreur`, row.error)}</div>
+`;
+  return wizardLayout('Vos postes', 3, html`<h1>Vos postes</h1>
+<p class="sous-titre">Un poste par lieu où l'on pose le matériel&nbsp;: établi, banc d'essais, magasin… Le lecteur de chaque poste dira où se trouve chaque objet.</p>
+${failed ? notSaved(error ?? 'Aucun poste n\'a été créé. Corrigez les lignes signalées : votre saisie est conservée.') : null}${existing.length === 0 ? null : html`<div class="assistant-existants">
+<p class="etiquette">Déjà ${existing.length > 1 ? 'créés' : 'créé'}</p>
+<ul class="assistant-pastilles">
+${existing.map((station) => html`<li>${icon('poste')}${station.name}</li>\n`)}</ul>
+</div>
+`}<form class="formulaire assistant-formulaire" method="post" action="/bienvenue/postes">
+<input type="hidden" name="csrf" value="${user.csrf}">
+<fieldset class="assistant-lignes-groupe">
+<legend class="libelle">${existing.length === 0 ? 'Nom des postes' : 'Ajouter d\'autres postes'} <span class="obligatoire">(${existing.length === 0 ? 'au moins un' : 'facultatif'})</span></legend>
+<div class="assistant-lignes" id="assistant-postes" data-lignes>
+${rows.map(line)}</div>
+<p class="aide assistant-astuce" data-avec-script hidden>Entrée ajoute une ligne.</p>
+<button class="bouton bouton-discret bouton-petit" type="submit" name="action" value="lignes" formnovalidate data-ajout-ligne>${icon('ajouter')}Ajouter des lignes</button>
+</fieldset>
+<div class="assistant-actions">
+<a class="lien-annuler assistant-retour" href="/bienvenue/site">Retour</a>
+<button class="bouton" type="submit" name="action" value="continuer" data-continuer>Continuer</button>
+</div>
+</form>`);
+}
+
+/**
+ * Étape 4 : un lecteur par poste. stations : [{id, name, readers: [{id, name, station_id,
+ * station_name, last_scan_at}]}] (lecteurs actifs du poste).
+ */
+export function wizardReadersPage(user, { stations }) {
+  const any = stations.some((station) => station.readers.length > 0);
+  const card = (station) => {
+    const has = station.readers.length > 0;
+    return html`<li class="assistant-poste${has ? ' assistant-poste--pret' : ''}">
+<span class="assistant-poste-icone" aria-hidden="true">${icon(has ? 'valide' : 'poste')}</span>
+<div class="assistant-poste-corps">
+<p class="assistant-poste-nom">${station.name}</p>
+${has
+    ? html`<ul class="assistant-poste-lecteurs">${station.readers.map((reader) => html`<li>${reader.name === '' ? `Lecteur n° ${reader.id}` : `${reader.name} (n° ${reader.id})`} · <span class="texte-doux">${reader.last_scan_at === null ? 'en attente du premier scan' : 'fonctionne'}</span></li>`)}</ul>`
+    : html`<p class="texte-doux">Pas encore de lecteur.</p>`}
+</div>
+<a class="bouton${has ? ' bouton-secondaire' : ''} bouton-petit" href="/readers/new?poste=${station.id}&amp;assistant=1">${icon('lecteur')}${has ? 'Appairer un autre lecteur' : 'Appairer un lecteur'}</a>
+</li>
+`;
+  };
+  return wizardLayout('Vos lecteurs', 4, html`<h1>Vos lecteurs</h1>
+<p class="sous-titre">Chaque poste a son boîtier lecteur. Appairer un lecteur crée son numéro et sa clé, à recopier dans le boîtier. Vous pouvez aussi le faire plus tard.</p>
+<ul class="assistant-postes">
+${stations.map(card)}</ul>
+<div class="assistant-actions">
+<a class="lien-annuler assistant-retour" href="/bienvenue/postes">Retour</a>
+<a class="bouton${any ? '' : ' bouton-secondaire'}" href="/bienvenue/pret">${any ? 'Continuer' : 'Passer cette étape'}</a>
+</div>`);
+}
+
+/** Étape 5 : récapitulatif, puis l'accueil, où le démarrage guidé (D-024) prend le relais. */
+export function wizardDonePage(user, { site, stations, readers }) {
+  return wizardLayout('C\'est prêt', 5, html`<div class="assistant-fin">
+<span class="assistant-fin-icone" aria-hidden="true">${icon('valide')}</span>
+<h1>C'est prêt&nbsp;!</h1>
+<p class="sous-titre">MetroTrack est installé. Il ne reste qu'à scanner un premier objet.</p>
+</div>
+<dl class="assistant-recap">
+<div><dt>Compte</dt><dd>${user.username}</dd></div>
+<div><dt>Site</dt><dd>${site === '' ? html`<span class="texte-doux">sans nom</span>` : site}</dd></div>
+<div><dt>Postes</dt><dd>${plural(stations, 'poste', 'postes')}</dd></div>
+<div><dt>Lecteurs</dt><dd>${readers === 0 ? html`<span class="texte-doux">aucun pour l'instant</span>` : plural(readers, 'lecteur', 'lecteurs')}</dd></div>
+</dl>
+<p class="assistant-suite">${icon('puce')}<span>Scannez votre premier objet au poste de votre choix&nbsp;: l'accueil vous montrera la suite.</span></p>
+<div class="assistant-actions">
+<a class="lien-annuler assistant-retour" href="/bienvenue/lecteurs">Retour</a>
+<a class="bouton" href="/">Aller à l'accueil</a>
+</div>`, { leave: false });
+}
+
+// ---------------------------------------------------------------- réglages (étape U7)
+
+const settingsSection = { section: SECTION_SETTINGS };
+const SETTINGS_TRAIL = ['/reglages', 'Réglages'];
+const SETTINGS_NOTICES = {
+  site: 'Nom du site enregistré.',
+  site_inchange: 'Aucune modification : le site portait déjà ce nom.',
+  desactive: 'Compte désactivé : ses sessions sont fermées.',
+};
+
+/**
+ * Réglages : nom du site, et comptes (liste, « Ajouter un collègue », « Désactiver »).
+ * @param {{site: {name: string, error: string|null}, accounts: object[], add: {username: string, errors: object},
+ *   notice?: string|null, created?: string|null}} data
+ *   accounts : accounts.js, listAccounts ; created : identifiant du compte qui vient d'être créé
+ *   (lu en base, au format USERNAME_FORMAT).
+ */
+export function settingsPage(user, { site, accounts, add, notice = null, created = null }) {
+  const activeCount = accounts.filter((account) => account.active === 1).length;
+  const addFailed = Object.keys(add.errors).length > 0;
+  const row = (account) => {
+    const self = account.username === user.username;
+    const active = account.active === 1;
+    const canDeactivate = active && !self && activeCount > 1;
+    return html`<tr${active ? null : html` class="ligne-desactivee"`}>
+<th scope="row"><span class="compte-ligne"><span class="avatar avatar--petit" aria-hidden="true">${initials(account.username)}</span>${account.username}${self ? html` <span class="compte-vous">vous</span>` : null}</span></th>
+<td>${active ? html`<span class="etat etat-actif">Actif</span>` : html`<span class="etat etat-desactive">Désactivé</span>`}</td>
+<td>${formatShortDay(account.created_at)}</td>
+<td class="cellule-action">${canDeactivate ? html`<a class="bouton bouton-secondaire bouton-petit" href="/reglages/comptes/${account.id}/desactiver">Désactiver</a>` : null}</td>
+</tr>
+`;
+  };
+  return appLayout(user, 'Réglages', html`<div class="entete-page">
+<h1>Réglages</h1>
+<p class="sous-titre-page">Le nom du site et les comptes de vos collègues.</p>
+</div>
+${noticeFor(SETTINGS_NOTICES, notice)}${created === null ? null : html`<p class="succes" role="status">Compte ${created} créé. Transmettez-lui son identifiant et son mot de passe initial.</p>\n`}<section class="carte carte-corps reglages-section" aria-labelledby="titre-site">
+<h2 id="titre-site" class="carte-titre">Site</h2>
+${site.error === null ? null : notSaved('Le nom n\'a pas été enregistré. Corrigez le champ signalé.')}<form class="reglages-formulaire" method="post" action="/reglages/site">
+<input type="hidden" name="csrf" value="${user.csrf}">
+<div class="champ">
+<label for="site">Nom du site <span class="obligatoire">(facultatif)</span></label>
+<div class="champ-en-ligne">
+<input id="site" name="site" value="${site.name}" maxlength="${MAX_SITE_NAME_CHARS}" autocomplete="off" placeholder="Laboratoire Lyon-Gerland" aria-describedby="${describedBy('site-aide', 'site-erreur', site.error)}"${invalid(site.error)}>
+<button class="bouton" type="submit">Enregistrer</button>
+</div>
+<p class="aide" id="site-aide">Affiché en haut de chaque page et sur l'accueil. Vide : aucun nom.</p>
+${fieldError('site-erreur', site.error)}</div>
+</form>
+</section>
+<section class="carte carte-corps reglages-section" aria-labelledby="titre-comptes">
+<h2 id="titre-comptes" class="carte-titre">Comptes</h2>
+<p class="texte-doux">Chaque compte peut tout faire dans MetroTrack. Un compte désactivé ne peut plus se connecter ; son historique reste.</p>
+<div class="reglages-tableau">
+<table class="tableau reglages-comptes">
+<thead><tr><th scope="col">Identifiant</th><th scope="col">État</th><th scope="col">Créé le</th><th scope="col"><span class="visuellement-cache">Action</span></th></tr></thead>
+<tbody>
+${accounts.map(row)}</tbody>
+</table>
+</div>
+<details class="reglages-ajout"${addFailed ? html` open` : null}>
+<summary class="bouton bouton-secondaire">${icon('ajouter')}Ajouter un collègue</summary>
+${addFailed ? notSaved('Le compte n\'a pas été créé. Corrigez les champs signalés : le mot de passe est à saisir à nouveau.') : null}<form class="reglages-formulaire" method="post" action="/reglages/comptes">
+<input type="hidden" name="csrf" value="${user.csrf}">
+${accountFields({ username: add.username, errors: add.errors, prefix: 'collegue', usernameHelp: 'Par exemple jean.dupont : lettres sans accent, chiffres, point, tiret ou tiret bas.' })}
+<p class="aide">Transmettez-lui son identifiant et ce mot de passe initial de vive voix.</p>
+<div class="actions-formulaire">
+<button class="bouton" type="submit">Créer le compte</button>
+</div>
+</form>
+</details>
+</section>`, settingsSection);
+}
+
+/** Confirmation de la désactivation d'un compte (une phrase, un bouton). */
+export function deactivateAccountPage(user, { account }) {
+  return appLayout(user, 'Désactiver le compte', html`${trail([SETTINGS_TRAIL], 'Désactiver un compte')}
+<div class="entete-page">
+<h1>Désactiver le compte ${account.username}&nbsp;?</h1>
+</div>
+<div class="panneau panneau-danger">
+<p>${account.username} ne pourra plus se connecter, et ses sessions ouvertes seront fermées tout de suite. Son historique reste dans les journaux.</p>
+<form method="post" action="/reglages/comptes/${account.id}/desactiver">
+<input type="hidden" name="csrf" value="${user.csrf}">
+<div class="actions-formulaire">
+<button class="bouton bouton-danger" type="submit">Désactiver</button>
+<a class="lien-annuler" href="/reglages">Annuler</a>
+</div>
+</form>
+</div>`, settingsSection);
+}
+
+// Désactivation impossible : texte constant par cause (accounts.js, deactivateAccount).
+const DEACTIVATE_REFUSED = {
+  self: 'Vous ne pouvez pas désactiver votre propre compte. Demandez à un collègue de le faire.',
+  last: 'C\'est le dernier compte actif : sans lui, plus personne ne pourrait se connecter.',
+  inactive: 'Ce compte est déjà désactivé.',
+};
+
+/** Page d'explication d'une désactivation refusée (409). */
+export function accountRefusedPage(user, { reason }) {
+  return messagePage(user, {
+    title: 'Désactivation impossible',
+    text: DEACTIVATE_REFUSED[reason],
+    hint: 'Rien n\'a été modifié.',
+    parents: [SETTINGS_TRAIL],
+    action: { href: '/reglages', label: 'Retour aux réglages' },
+    layout: settingsSection,
+  });
+}
+
+/** Compte introuvable (404). */
+export function accountNotFoundPage(user) {
+  return messagePage(user, {
+    title: 'Compte introuvable',
+    text: 'Ce compte n\'existe pas.',
+    parents: [SETTINGS_TRAIL],
+    action: { href: '/reglages', label: 'Retour aux réglages' },
+    layout: settingsSection,
+  });
 }

@@ -17,7 +17,9 @@
 //      depuis une puce (un nom, puis Entrée : POST /chips/<UID>/new, jeton CSRF de la page) ;
 //   6. étape U6 : tuiles des postes à jour en direct, « Renommer » et « Ajouter un poste » sur
 //      place, panneaux de confirmation de la fiche d'un lecteur, et attente du premier scan sur
-//      la page de clé d'un lecteur.
+//      la page de clé d'un lecteur ;
+//   7. étape U7 : indicateur de solidité du mot de passe et contrôle de la confirmation (nouveau
+//      compte), et saisie des postes ligne par ligne dans l'assistant de premier lancement.
 // Les deux premiers interrogent GET /api/recherche (server/web.js, searchApi), sur ce même
 // serveur ; le direct lit GET /api/direct et GET /api/puces-inconnues, sur ce même serveur.
 //
@@ -712,6 +714,105 @@
       });
     });
     keyBlock.after(copy, done);
+  }
+
+  // ------------------------------------------------------------ nouveau compte (étape U7)
+
+  // Indicateur de solidité du mot de passe (assistant, « Ajouter un collègue ») : calculé ici,
+  // sur la seule saisie, jamais envoyé ni gardé. Simple et honnête : longueur d'abord (la règle
+  // du serveur, MIN_PASSWORD_CHARS), puis variété (minuscules, majuscules, chiffres, autres). Le
+  // serveur reste seul juge (password.js) ; sans script, l'indicateur reste caché.
+  const MIN_PASSWORD_CHARS = 12; // = MIN_PASSWORD_CHARS de server/password.js
+  const STRENGTH_WORDS = ['', 'Trop court', 'Correct', 'Solide', 'Très solide'];
+  function passwordLevel(value) {
+    const length = [...value].length;
+    if (length === 0) return 0;
+    if (length < MIN_PASSWORD_CHARS) return 1;
+    const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((pattern) => pattern.test(value)).length;
+    if (length >= 24 || (length >= 18 && kinds >= 3)) return 4;
+    if (length >= 16 || kinds >= 3) return 3;
+    return 2;
+  }
+  for (const input of document.querySelectorAll('input[data-solidite]')) {
+    const meter = document.getElementById(input.dataset.solidite);
+    const text = meter ? meter.querySelector('.solidite-texte') : null;
+    if (!text) continue;
+    input.addEventListener('input', () => {
+      const level = passwordLevel(input.value);
+      meter.hidden = level === 0;
+      meter.dataset.niveau = String(level);
+      text.textContent = level === 1
+        ? `Trop court : ${[...input.value].length} sur ${MIN_PASSWORD_CHARS} caractères`
+        : STRENGTH_WORDS[level];
+    });
+  }
+  // Confirmation : « identiques » ou « différents » dès que la seconde saisie n'est plus un
+  // simple début de la première (pas d'alerte pendant la frappe).
+  for (const input of document.querySelectorAll('input[data-confirme]')) {
+    const first = document.getElementById(input.dataset.confirme);
+    const state = document.getElementById(`${input.id}-etat`);
+    if (!first || !state) continue;
+    const update = () => {
+      const same = input.value === first.value;
+      if (input.value === '' || (!same && first.value.startsWith(input.value))) {
+        state.hidden = true;
+        return;
+      }
+      state.hidden = false;
+      state.className = `confirmation-etat confirmation-etat--${same ? 'ok' : 'ecart'}`;
+      state.textContent = same ? 'Les deux mots de passe sont identiques.' : 'Les deux mots de passe sont différents.';
+    };
+    input.addEventListener('input', update);
+    first.addEventListener('input', update);
+  }
+
+  // ------------------------------------------------------------ assistant : « Vos postes » (étape U7)
+
+  // Sans script : quelques lignes et « Ajouter des lignes » (envoi au serveur, qui réaffiche).
+  // Avec lui : Entrée dans une ligne remplie passe à la suivante (ou en ajoute une), Entrée dans
+  // une ligne vide envoie le formulaire (« Continuer ») ; le bouton ajoute une ligne sur place.
+  const MAX_WIZARD_ROWS = 30; // = MAX_WIZARD_ROWS de server/web.js
+  const stationLines = document.querySelector('[data-lignes]');
+  const stationForm = stationLines ? stationLines.closest('form') : null;
+  if (stationForm) {
+    const addButton = stationForm.querySelector('[data-ajout-ligne]');
+    const continueButton = stationForm.querySelector('[data-continuer]');
+    for (const hint of stationForm.querySelectorAll('[data-avec-script]')) hint.hidden = false;
+    const addLine = () => {
+      const count = stationLines.querySelectorAll('input[name="poste"]').length;
+      const model = stationLines.querySelector('.assistant-ligne');
+      if (!model || count >= MAX_WIZARD_ROWS) return;
+      const line = model.cloneNode(true);
+      line.querySelector('.erreur-champ')?.remove();
+      const input = line.querySelector('input');
+      const label = line.querySelector('label');
+      input.value = '';
+      input.id = `poste-${count + 1}`;
+      input.placeholder = 'Nom du poste';
+      for (const name of ['aria-invalid', 'aria-describedby', 'autofocus']) input.removeAttribute(name);
+      label.htmlFor = input.id;
+      label.textContent = `Poste ${count + 1}`;
+      stationLines.append(line);
+      input.focus();
+      if (count + 1 >= MAX_WIZARD_ROWS && addButton) addButton.hidden = true;
+    };
+    if (addButton) {
+      addButton.type = 'button';
+      addButton.replaceChildren(icon('ajouter'), 'Ajouter une ligne');
+      addButton.addEventListener('click', addLine);
+    }
+    stationLines.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.isComposing || event.target.name !== 'poste') return;
+      event.preventDefault();
+      if (event.target.value.trim() === '') {
+        if (continueButton && typeof stationForm.requestSubmit === 'function') stationForm.requestSubmit(continueButton);
+        return;
+      }
+      const inputs = [...stationLines.querySelectorAll('input[name="poste"]')];
+      const next = inputs[inputs.indexOf(event.target) + 1];
+      if (next) next.focus();
+      else addLine();
+    });
   }
 
   // ------------------------------------------------------------ fiche d'un objet (étape U3)

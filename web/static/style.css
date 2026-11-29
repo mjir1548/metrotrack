@@ -2202,6 +2202,251 @@ details.modifications > summary:hover { background: var(--voile); }
 }
 
 /* --------------------------------------------------------------------------
+   15 ter. Premier lancement (assistant) et réglages (étape U7)
+   -------------------------------------------------------------------------- */
+/* Nom du site dans la barre, à côté du logo : discret, tronqué s'il est long. */
+.barre-site {
+  max-width: 16rem;
+  margin-left: calc(-1 * var(--e-3));
+  padding-left: var(--e-3);
+  border-left: 1px solid var(--bordure);
+  overflow: hidden;
+  color: var(--texte-doux);
+  font-size: var(--t-sm);
+  font-weight: 500;
+  line-height: var(--interligne-serre);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compte-reglages { text-decoration: none; }
+.compte-reglages[aria-current] { font-weight: 600; }
+
+/* Carte de l'assistant : plus large que la connexion. */
+.carte-assistant { max-width: 600px; padding: var(--e-8) var(--e-10) var(--e-10); }
+.carte-assistant h1 { font-size: var(--t-xl); }
+.assistant-entete {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--e-4);
+  margin-bottom: var(--e-6);
+}
+.carte-assistant .assistant-entete .logo { margin-bottom: 0; }
+.assistant-quitter { color: var(--texte-doux); font-size: var(--t-sm); }
+
+/* Progression : « Étape 2 sur 5 », puis cinq traits avec leur nom (fait, en cours, à venir :
+   épaisseur et graisse en plus de la couleur). */
+.assistant-progression { margin-bottom: var(--e-8); }
+.assistant-numero {
+  margin-bottom: var(--e-2);
+  color: var(--accent-fort);
+  font-size: var(--t-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.assistant-pas-liste {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--e-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.assistant-pas { display: grid; gap: var(--e-2); color: var(--texte-doux); font-size: var(--t-xs); }
+.assistant-pas-trait { display: block; height: 4px; border-radius: var(--r-pilule); background: var(--zone); }
+.assistant-pas--fait .assistant-pas-trait { background: var(--accent); }
+.assistant-pas--courant { color: var(--texte); font-weight: 700; }
+.assistant-pas--courant .assistant-pas-trait { height: 6px; margin-top: -1px; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-doux); }
+.assistant-pas-nom { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.assistant-formulaire { margin-top: var(--e-6); }
+.assistant-formulaire .champ + .champ { margin-top: var(--e-5); }
+.assistant-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--e-4);
+  margin-top: var(--e-8);
+}
+.assistant-actions .bouton { min-width: 9rem; }
+.formulaire .assistant-actions .bouton { margin-top: 0; }
+.assistant-retour { margin-right: auto; }
+.assistant-note { margin-top: var(--e-5); text-align: center; }
+
+/* Indicateur de solidité du mot de passe (app.js : data-niveau de 0 à 4). Quatre segments ET
+   un mot (« trop court », « correct », « solide », « très solide ») : pas la couleur seule. */
+.solidite { display: flex; align-items: center; gap: var(--e-3); margin-top: var(--e-2); font-size: var(--t-sm); }
+.solidite[hidden],
+.confirmation-etat[hidden],
+.bouton[data-ajout-ligne][hidden] { display: none; }
+.solidite-barre { display: grid; grid-template-columns: repeat(4, 2.25rem); gap: 3px; flex: none; }
+.solidite-barre > span { height: 5px; border-radius: var(--r-pilule); background: var(--zone); }
+.solidite[data-niveau="1"] .solidite-barre > span:nth-child(-n+1) { background: var(--danger); }
+.solidite[data-niveau="2"] .solidite-barre > span:nth-child(-n+2) { background: var(--attention); }
+.solidite[data-niveau="3"] .solidite-barre > span:nth-child(-n+3) { background: var(--accent); }
+.solidite[data-niveau="4"] .solidite-barre > span { background: var(--accent-fort); }
+.solidite-texte { color: var(--texte-doux); font-weight: 600; }
+.solidite[data-niveau="1"] .solidite-texte { color: var(--danger); }
+.confirmation-etat { margin-top: var(--e-2); color: var(--texte-doux); font-size: var(--t-sm); font-weight: 600; }
+.confirmation-etat--ok { color: var(--accent-fort); }
+.confirmation-etat--ecart { color: var(--danger); }
+
+/* Étape « Vos postes » : une ligne par poste, avec une icône de lieu. */
+.assistant-existants { margin-top: var(--e-6); }
+.assistant-pastilles { display: flex; flex-wrap: wrap; gap: var(--e-2); margin: var(--e-2) 0 0; padding: 0; list-style: none; }
+.assistant-pastilles li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--e-1);
+  padding: var(--e-1) var(--e-3) var(--e-1) var(--e-2);
+  border-radius: var(--r-pilule);
+  background: var(--accent-doux);
+  font-size: var(--t-sm);
+  font-weight: 600;
+}
+.assistant-pastilles .ic { width: var(--ic-md); height: var(--ic-md); color: var(--accent); }
+.assistant-lignes-groupe { min-width: 0; margin: 0; padding: 0; border: 0; }
+.assistant-lignes { display: grid; gap: var(--e-2); }
+.assistant-ligne { position: relative; }
+.assistant-ligne input { padding-left: 40px; }
+.assistant-ligne-icone {
+  position: absolute;
+  top: 0;
+  left: 12px;
+  display: grid;
+  place-items: center;
+  height: 44px;
+  color: var(--texte-doux);
+  pointer-events: none;
+}
+.assistant-ligne-icone .ic { width: var(--ic-md); height: var(--ic-md); }
+.assistant-astuce { margin-top: var(--e-2); }
+.formulaire .assistant-lignes-groupe .bouton { margin-top: var(--e-3); }
+
+/* Étape « Vos lecteurs » : un encart par poste, coche quand il a son lecteur. */
+.assistant-postes { display: grid; gap: var(--e-3); margin: var(--e-6) 0 0; padding: 0; list-style: none; }
+.assistant-poste {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--e-3);
+  padding: var(--e-3) var(--e-4);
+  border: 1px solid var(--bordure);
+  border-radius: var(--r-md);
+  background: var(--carte);
+}
+.assistant-poste-icone {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--zone);
+  color: var(--texte-doux);
+}
+.assistant-poste--pret .assistant-poste-icone { background: var(--accent-doux); color: var(--accent); }
+.assistant-poste-icone .ic { width: var(--ic-md); height: var(--ic-md); }
+.assistant-poste-nom { font-weight: 600; overflow-wrap: anywhere; }
+.assistant-poste-corps p.texte-doux,
+.assistant-poste-lecteurs { margin: 0; padding: 0; font-size: var(--t-sm); list-style: none; }
+
+/* Étape « C'est prêt ». */
+.assistant-fin { text-align: center; }
+.assistant-fin .sous-titre { margin-top: var(--e-2); }
+.assistant-fin-icone {
+  display: inline-grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: var(--e-4);
+  border-radius: 50%;
+  background: var(--accent-doux);
+  color: var(--accent);
+}
+.assistant-fin-icone .ic { width: 36px; height: 36px; }
+.assistant-recap {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--e-3);
+  margin: var(--e-8) 0 0;
+}
+.assistant-recap > div { padding: var(--e-3) var(--e-4); border-radius: var(--r-md); background: var(--zone); }
+.assistant-recap dt { color: var(--texte-doux); font-size: var(--t-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.assistant-recap dd { margin: var(--e-1) 0 0; font-family: var(--police-titre); font-size: var(--t-md); font-weight: 600; overflow-wrap: anywhere; }
+.assistant-suite {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--e-3);
+  margin-top: var(--e-6);
+  padding: var(--e-4);
+  border-radius: var(--r-md);
+  background: var(--accent-doux);
+}
+.assistant-suite .ic { flex: none; width: var(--ic-lg); height: var(--ic-lg); color: var(--accent); }
+
+/* Réglages : deux cartes, « Site » et « Comptes ». */
+.reglages-section { max-width: 820px; }
+.reglages-section + .reglages-section { margin-top: var(--e-6); }
+.reglages-section .carte-titre { margin-bottom: var(--e-4); }
+.reglages-section .erreur { margin-bottom: var(--e-4); }
+.champ-en-ligne { display: flex; gap: var(--e-3); }
+.champ-en-ligne input { flex: 1; min-width: 0; }
+.champ-en-ligne .bouton { flex: none; }
+.reglages-tableau { margin-top: var(--e-4); }
+/* En-tête de ligne (identifiant) : texte ordinaire, pas le style des en-têtes de colonne. */
+.reglages-comptes tbody th {
+  padding: var(--e-3) var(--e-5) var(--e-3) 0;
+  color: var(--texte);
+  font-size: var(--t-base);
+  letter-spacing: normal;
+  text-transform: none;
+}
+.reglages-comptes tbody tr:last-child th { border-bottom: 0; }
+.reglages-comptes .cellule-action { text-align: right; }
+.compte-ligne { display: inline-flex; align-items: center; gap: var(--e-3); }
+.avatar--petit { width: 28px; height: 28px; }
+.compte-vous {
+  padding: 1px var(--e-2);
+  border-radius: var(--r-pilule);
+  background: var(--accent-doux);
+  color: var(--accent-fort);
+  font-size: var(--t-xs);
+  font-weight: 700;
+}
+.ligne-desactivee th,
+.ligne-desactivee td { color: var(--texte-doux); }
+.reglages-ajout { margin-top: var(--e-5); }
+.reglages-ajout > summary { display: inline-flex; list-style: none; }
+.reglages-ajout > summary::-webkit-details-marker { display: none; }
+.reglages-ajout[open] > summary { margin-bottom: var(--e-5); }
+.reglages-ajout .reglages-formulaire { max-width: 460px; }
+.reglages-ajout .champ + .champ { margin-top: var(--e-5); }
+
+/* Fenêtre basse (1280 × 720) : l'assistant se resserre pour que l'essentiel tienne sans défiler. */
+@media (max-height: 800px) {
+  .page-assistant .seule { padding-top: var(--e-4); padding-bottom: var(--e-4); }
+  .carte-assistant { padding-top: var(--e-6); padding-bottom: var(--e-6); }
+  .assistant-entete { margin-bottom: var(--e-4); }
+  .assistant-progression { margin-bottom: var(--e-5); }
+  .assistant-formulaire { margin-top: var(--e-4); }
+  .assistant-formulaire .champ + .champ { margin-top: var(--e-4); }
+  .assistant-actions { margin-top: var(--e-5); }
+  .assistant-recap { margin-top: var(--e-5); }
+  .assistant-fin-icone { width: 52px; height: 52px; margin-bottom: var(--e-3); }
+}
+
+@media (max-width: 40rem) {
+  .carte-assistant { padding: var(--e-6) var(--e-5) var(--e-8); }
+  .assistant-pas-nom { display: none; }
+  .assistant-poste { grid-template-columns: 36px minmax(0, 1fr); }
+  .assistant-poste > .bouton { grid-column: 1 / -1; justify-self: start; }
+  .assistant-recap { grid-template-columns: minmax(0, 1fr); }
+  .barre-site { display: none; }
+  .champ-en-ligne { flex-direction: column; }
+}
+
+/* --------------------------------------------------------------------------
    16. Largeurs intermédiaires (fenêtre réduite)
    -------------------------------------------------------------------------- */
 @media (max-width: 1100px) {

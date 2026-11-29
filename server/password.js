@@ -107,11 +107,17 @@ export function passwordPolicyError(password) {
   return null;
 }
 
-/** @returns {Promise<string>} empreinte au format PHC */
-export async function hashPassword(password) {
+/**
+ * @param {{skip?: () => boolean}} [options] skip : voir runArgon2 (client parti : pas de calcul ;
+ *   création de compte depuis l'interface, étape U7)
+ * @returns {Promise<string|null>} empreinte au format PHC, ou null si le calcul a été abandonné
+ *   (skip) ; rejet Argon2BusyError si la file est pleine
+ */
+export async function hashPassword(password, { skip } = {}) {
   if (typeof password !== 'string') throw new TypeError('mot de passe invalide');
   const salt = randomBytes(SALT_BYTES); // CSPRNG du système (OpenSSL)
-  const tag = await runArgon2(normalized(password), salt, PARAMS);
+  const tag = await runArgon2(normalized(password), salt, PARAMS, skip);
+  if (tag === null) return null;
   return PHC_PREFIX + b64(salt) + '$' + b64(tag);
 }
 

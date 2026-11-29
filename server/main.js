@@ -13,6 +13,8 @@ import { randomBytes } from 'node:crypto';
 import { openDb } from './db.js';
 import { createFrameServer } from './http.js';
 import { hashPassword, passwordPolicyError, MAX_PASSWORD_BYTES, USERNAME_FORMAT } from './password.js';
+import { hasUsers } from './accounts.js';
+import { newSetupCode, SETUP_CODE_FILE } from './installation.js';
 
 const PROJECT_ROOT = resolve(import.meta.dirname, '..');
 
@@ -60,7 +62,28 @@ function serve() {
   const tls = loadTls(config);
 
   const db = openConfiguredDb(config);
-  const server = createFrameServer(db, { tls });
+  // Code d'installation (server/installation.js) : seulement s'il n'existe aucun compte. Écrit
+  // AVANT l'écoute, pour que le lanceur le trouve dès que le serveur répond ; supprimé dès le
+  // premier compte créé, et à tout démarrage où un compte existe (fichier resté d'une installation).
+  const codePath = join(config.configDir, SETUP_CODE_FILE);
+  const removeCode = () => rmSync(codePath, { force: true });
+  let setupCode = null;
+  if (hasUsers(db)) {
+    removeCode();
+  } else {
+    setupCode = newSetupCode();
+    // Mode 0o600 : lisible par le seul propriétaire (sous Windows, les ACL du dossier s'appliquent).
+    writeFileSync(codePath, `${setupCode}\n`, { mode: 0o600 });
+    console.log(`MetroTrack n'est pas encore configuré. Code d'installation : ${setupCode} (aussi dans ${codePath}, supprimé après l'installation)`);
+  }
+  const server = createFrameServer(db, {
+    tls,
+    setupCode,
+    onFirstAccount: () => {
+      removeCode();
+      console.log('premier compte créé : code d\'installation supprimé');
+    },
+  });
   // Avant l'écoute (port occupé, adresse invalide...) : arrêt. Après : simple journal,
   // une erreur ponctuelle (ex. EMFILE à l'acceptation) ne doit pas arrêter le serveur.
   let listening = false;

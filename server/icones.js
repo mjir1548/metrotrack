@@ -28,6 +28,7 @@ const SYMBOLS = {
   valide: html`<symbol id="i-valide" ${S}><circle cx="12" cy="12" r="8.5"></circle><path d="M8.3 12.2l2.5 2.5 4.9-5"></path></symbol>`,
   attention: html`<symbol id="i-attention" ${S}><path d="M10.3 4.3L3 17.5A2 2 0 004.7 20.5h14.6a2 2 0 001.7-3L13.7 4.3a2 2 0 00-3.4 0z"></path><path d="M12 9.5v4.5"></path><path d="M12 17.3v.2"></path></symbol>`,
   chevron: html`<symbol id="i-chevron" ${S}><path d="M9.5 6l6 6-6 6"></path></symbol>`,
+  compte: html`<symbol id="i-compte" ${S}><circle cx="12" cy="8.5" r="3.5"></circle><path d="M5 19.5a7 7 0 0114 0"></path></symbol>`,
   reglages: html`<symbol id="i-reglages" ${S}><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></symbol>`,
   note: html`<symbol id="i-note" ${S}><path d="M6.5 3.5h8l4 4v13h-12z"></path><path d="M14.5 3.5v4h4"></path><path d="M9.5 12.5h5M9.5 16h5"></path></symbol>`,
   supprimer: html`<symbol id="i-supprimer" ${S}><path d="M4.5 7h15"></path><path d="M9.5 7V5a1.5 1.5 0 011.5-1.5h2A1.5 1.5 0 0114.5 5v2"></path><path d="M6.5 7l.8 11.6a2 2 0 002 1.9h5.4a2 2 0 002-1.9L17.5 7"></path><path d="M10 11v5.5M14 11v5.5"></path></symbol>`,

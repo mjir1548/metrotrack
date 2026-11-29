@@ -437,3 +437,18 @@ Les décisions qui touchent au contrat boîtier ↔ serveur doivent aussi être 
 - **Réglages** (`/reglages`, menu du compte) : renommer le site ; ajouter un collègue ; désactiver un autre compte (page de confirmation, sessions supprimées dans la même transaction, flux du direct fermés aussitôt). Jamais soi-même ni le dernier compte actif. Audit `user.create` / `user.deactivate` avec l'identifiant seul. Il n'est pas possible de réactiver un compte ni de changer un mot de passe depuis l'interface : hors demande, à ouvrir si besoin.
 - **D-010** : sa phrase « comptes créés uniquement en ligne de commande » est remplacée par D-026. `user-add` reste disponible.
 - **Limite connue** : un relais (proxy inverse) installé sur le PC lui-même ferait paraître locales toutes les connexions. L'architecture n'en prévoit pas (un seul déployable, TLS terminé par le serveur).
+
+### Compléments D-026 (U7, aller-retour 2, 2026-11-29) — Proposés (choix de l'orchestrateur, D-022)
+- **Code d'installation** (`server/installation.js`) :
+  - au démarrage sans compte, un code à usage unique de 12 caractères (format `XXXX-XXXX-XXXX`, environ 59 bits) est écrit dans le journal du serveur et dans `code-installation.txt` à côté de la config (droits restreints, ignoré par git) ;
+  - `/bienvenue` exige ce code en plus de la boucle locale, avec une comparaison en temps constant ;
+  - le fichier est supprimé dès que le premier compte existe ;
+  - `tools/lanceur.mjs` transmet le code à la fenêtre : l'installateur n'a rien à taper.
+- **Mots de passe** :
+  - migration 009 : colonne `must_change_password` ;
+  - page « Mon compte » : changer son mot de passe (l'actuel est demandé), ce qui ferme les autres sessions ;
+  - Réglages › Comptes : réinitialiser le mot de passe d'un collègue (mot de passe temporaire) ;
+  - tout compte créé ou réinitialisé par un tiers doit changer son mot de passe avant d'accéder au reste ;
+  - audits `user.password_change` et `user.password_reset`, sans secret.
+- **Atomicité** : créer, réinitialiser ou désactiver un compte revérifie dans la transaction que l'auteur est toujours actif.
+- **Reporté à l'audit complet (D-022)** : demander à nouveau son mot de passe à l'auteur pour les actions sur les comptes (revue U7, I3). Limite : le code d'installation reste lisible dans le journal du serveur après usage, mais il ne sert plus à rien.

@@ -8,6 +8,7 @@ import { ingestFrame } from './ingest.js';
 import { handleWeb, sendInternalError, LOGIN_FAILURE_DELAY_MS } from './web.js';
 import { createDirectHub, scanEvent, MAX_DIRECT_CLIENTS, HEARTBEAT_MS } from './direct.js';
 import { createChipsCounter } from './chips.js';
+import { newSetupCode } from './installation.js';
 
 const FRAMES_PATH = '/api/frames';
 // Plafond de lecture du corps : une trame fait 36 octets. Au-delà, on cesse de lire
@@ -47,15 +48,26 @@ const MAX_CONNECTIONS = 256;
  *   maxConnections, loginFailureDelayMs, maxDirectClients, directHeartbeatMs : réservés aux tests
  *   (petites valeurs) ; pas des paramètres de configuration.
  * Le concentrateur du direct est exposé en server.direct (tests : nombre de flux ouverts).
+ *   setupCode : code d'installation exigé par l'assistant de premier lancement (server/installation.js) ;
+ *   tiré au hasard s'il n'est pas fourni, lisible en server.setupCode (null une fois utilisé) ;
+ *   onFirstAccount : appelé quand le premier compte est créé (main.js supprime le fichier du code).
  */
 export function createFrameServer(db, {
   tls, log = console.log, maxConnections = MAX_CONNECTIONS, loginFailureDelayMs = LOGIN_FAILURE_DELAY_MS,
-  maxDirectClients = MAX_DIRECT_CLIENTS, directHeartbeatMs = HEARTBEAT_MS,
+  maxDirectClients = MAX_DIRECT_CLIENTS, directHeartbeatMs = HEARTBEAT_MS, setupCode = newSetupCode(), onFirstAccount = () => {},
 } = {}) {
   if (!tls?.cert || !tls?.key) throw new Error('certificat et clé TLS obligatoires');
   const direct = createDirectHub({ db, maxClients: maxDirectClients, heartbeatMs: directHeartbeatMs });
   // Nombre de puces inconnues de la barre de navigation, mémorisé (server/chips.js).
   const chipsCounter = createChipsCounter(db);
+  // Code d'installation (en mémoire seulement) ; oublié dès le premier compte créé (web.js).
+  const setup = {
+    code: setupCode,
+    used() {
+      setup.code = null;
+      onFirstAccount();
+    },
+  };
   const options = {
     cert: tls.cert,
     key: tls.key,
@@ -96,7 +108,7 @@ export function createFrameServer(db, {
         fail(err);
       }
     };
-    const web = { db, log, loginFailureDelayMs, guard, fail, direct, chipsCounter };
+    const web = { db, log, loginFailureDelayMs, guard, fail, direct, chipsCounter, setup };
     guard(handleRequest)(db, log, req, res, guard, web);
   });
   // Limite le temps laissé à un client pour envoyer sa requête complète.
@@ -107,6 +119,7 @@ export function createFrameServer(db, {
   // Échec de poignée de main (version, suite, certificat client...) : code seul, pour le diagnostic.
   server.on('tlsClientError', (err) => log(`TLS refusé : ${err.code}`));
   server.direct = direct;
+  Object.defineProperty(server, 'setupCode', { get: () => setup.code });
   return server;
 }
 

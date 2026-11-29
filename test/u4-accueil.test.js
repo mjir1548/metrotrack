@@ -250,15 +250,19 @@ test('démarrage guidé : base vide → liste cochée (h1), sans recherche ; pos
   assert.ok(page.includes('Aucun mouvement pour l\'instant. Scannez un objet à un poste.'));
   assert.ok(page.includes('<ol class="mouvements" id="mouvements" aria-live="polite" hidden>'));
   assert.ok(page.includes('<details class="mouvements-plus" id="mouvements-plus" hidden>'));
-  assert.ok(page.includes('<p class="etat-ok-titre">Rien à traiter</p>'));
-  assert.ok(page.includes('<span class="nombre-pastille" id="puces-nombre" hidden>0</span>'));
+  // Étape U7 : pendant le démarrage guidé, « À traiter » n'est pas affiché (le guide propose la puce).
+  assert.ok(!page.includes('id="a-traiter"'));
   assert.ok(page.includes('Ajoutez un lecteur') && page.includes('<a class="bouton bouton-petit" href="/readers/new">'));
   assert.ok(page.includes('placeholder="Un objet, un n° de série…"'));
   // Lecteur et puce inconnue reçue : étapes cochées, « Créer sa fiche » pour cette puce.
   fresh.prepare('INSERT INTO readers (id, station_id, aead_key, created_at) VALUES (1, 1, ?, ?)').run(KEY, ago(0));
   fresh.prepare("INSERT INTO scans (reader_id, station_id, uid_nfc, counter, received_at) VALUES (1, 1, 'ABCDEF01', 1, ?)").run(ago(1));
   page = render();
-  assert.equal((page.match(/<li class="etape etape--faite"/g) ?? []).length, 3);
+  // Étape U7 : postes et lecteurs faits, seule reste « Dernière étape », avec la puce reçue.
+  assert.ok(page.includes('<h1 id="titre-demarrage">Dernière étape&nbsp;: scannez un premier objet</h1>'));
+  assert.equal((page.match(/<li class="etape/g) ?? []).length, 1);
+  assert.equal((page.match(/<li class="etape etape--faite"/g) ?? []).length, 1);
+  assert.equal(page.split('href="/chips/ABCDEF01/new"').length - 1, 1, 'un seul « Créer sa fiche »');
   assert.ok(page.includes('Nouvelle puce · <strong>Réception</strong>'));
   assert.ok(page.includes('<a class="bouton bouton-petit" href="/chips/ABCDEF01/new">'));
   assert.ok(page.includes('Créer sa fiche'));

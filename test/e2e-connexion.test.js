@@ -7,7 +7,7 @@
 // Certificats de test générés à l'exécution (test/tls-fixture.js).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -113,10 +113,19 @@ test('démarrage sur une base neuve : aucun compte par défaut ; la connexion m�
   assert.equal(res.status, 303);
   assert.equal(res.headers.location, '/bienvenue');
   assert.equal(cookieLine(res, '__Host-mt_session'), undefined);
-  // Le vrai serveur, joint depuis ce PC (127.0.0.1), propose l'assistant.
+  // Le vrai serveur, joint depuis ce PC (127.0.0.1), propose l'assistant. Sans le code
+  // d'installation, la page explique où le trouver ; le code est dans code-installation.txt (à
+  // côté de la config) et dans le journal du serveur ; avec lui, le formulaire du compte s'ouvre.
   const welcome = await send({ path: '/bienvenue' });
   assert.equal(welcome.status, 200);
   assert.match(welcome.body, /Étape 1 sur 5/);
+  assert.doesNotMatch(welcome.body, /name="password"/);
+  const code = readFileSync(join(dir, 'code-installation.txt'), 'utf8').trim();
+  assert.match(code, /^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/);
+  assert.ok(serverOutput.includes(code));
+  const withCode = await send({ path: `/bienvenue?code=${code}` });
+  assert.equal(withCode.status, 200);
+  assert.match(withCode.body, /name="password"/);
   assert.equal(readDb('SELECT username FROM users').length, 0);
 });
 

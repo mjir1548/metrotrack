@@ -11,6 +11,7 @@ import { createServer as createTlsServer } from 'node:tls';
 import { createServer as createTcpServer } from 'node:net';
 import {
   loadLauncherConfig, spkiFingerprint, edgeArguments, serverStatus, ensureServer, stopServer, isOurServer, listeningPids, processInfo, SERVER_MAIN,
+  readSetupCode, launchPath,
 } from '../tools/lanceur.mjs';
 import { openDb } from '../server/db.js';
 
@@ -222,4 +223,25 @@ test('démarrage réel puis arrêt : un seul serveur, PID vérifié', { skip: (!
   for (let i = 0; i < 50 && (status = await serverStatus(config)) !== 'absent'; i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal(status, 'absent');
   assert.match(readFileSync(config.logPath, 'utf8'), /écoute sur https:\/\/127\.0\.0\.1:/);
+});
+
+test('premier lancement (U7) : code d\'installation lu à côté de la config, forme stricte ; fenêtre ouverte sur /bienvenue?code=', () => {
+  const codeDir = mkdtempSync(join(tmpdir(), 'metrotrack-lanceur-code-'));
+  try {
+    const conf = { configDir: codeDir };
+    assert.equal(readSetupCode(conf), null); // pas de fichier : accueil
+    writeFileSync(join(codeDir, 'code-installation.txt'), 'K7QM-3ZTX-8HDA\r\n');
+    assert.equal(readSetupCode(conf), 'K7QM-3ZTX-8HDA');
+    // Forme inattendue (fichier modifié, caractère interdit, injection dans l'adresse) : ignoré.
+    for (const bad of ['k7qm-3ztx-8hda', 'K7QM3ZTX8HDA', 'K7QM-3ZTX-8HD0', 'K7QM-3ZTX-8HDA&x=1', '../../etc', '']) {
+      writeFileSync(join(codeDir, 'code-installation.txt'), bad);
+      assert.equal(readSetupCode(conf), null, bad);
+    }
+    assert.equal(launchPath(null), '/');
+    assert.equal(launchPath('K7QM-3ZTX-8HDA'), '/bienvenue?code=K7QM-3ZTX-8HDA');
+    const args = edgeArguments({ port: 18443, spki: 'AAAA', profileDir: 'p', path: launchPath('K7QM-3ZTX-8HDA') });
+    assert.equal(args[0], '--app=https://localhost:18443/bienvenue?code=K7QM-3ZTX-8HDA');
+  } finally {
+    rmSync(codeDir, { recursive: true, force: true });
+  }
 });

@@ -1,6 +1,14 @@
 // Étape U4 : coût de l'écran d'accueil sur une base chargée (5 000 objets, 300 000 scans, 5 000
 // puces inconnues, 2 000 corrections). Cible : moins de ~100 ms côté serveur ; la borne du test
 // est plus large pour ne pas dépendre de la machine (la mesure est écrite dans le journal du test).
+//
+// Stabilité sous charge (node --test lance les fichiers en parallèle ; mesuré : GET / à 283 ms de
+// médiane murale avec deux autres suites en cours, contre ~110 ms seul) : comme recherche-charge,
+// la borne principale porte sur le temps CPU du fil principal (process.threadCpuUsage : homeData,
+// SQLite, TLS et HTTP s'y exécutent tous), additionné sur une série puis divisé (pas de ~15,6 ms
+// de l'horloge CPU de Windows). Une série au-dessus de la borne est refaite jusqu'à SERIES fois et
+// la meilleure est retenue : une vraie régression échoue à chaque série. Le temps mural médian
+// reste borné (WALL_MS) contre une attente bloquante (disque, verrou).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -18,6 +26,9 @@ const ITEMS = 5000;
 const SCANS = 300_000;
 const UNKNOWN = 5000;
 const BOUND_MS = 300;
+const ROUNDS = 5;
+const SERIES = 3;
+const WALL_MS = 3 * BOUND_MS;
 let dir, db, server, port, certs, token;
 
 before(() => {
@@ -72,30 +83,46 @@ function get(path) {
 }
 
 const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+const cpuNow = () => {
+  const { user, system } = process.threadCpuUsage();
+  return (user + system) / 1000;
+};
 
-test(`accueil sur base chargée (${ITEMS} objets, ${SCANS} scans, ${UNKNOWN} puces inconnues) : contenu complet, sous ${BOUND_MS} ms`, async (t) => {
-  homeData(db); // échauffement
-  const server_ms = [];
-  let data;
-  for (let i = 0; i < 5; i++) {
-    const start = performance.now();
-    data = homeData(db);
-    server_ms.push(performance.now() - start);
+/** {cpu, wall, result} : CPU moyen par appel sur ROUNDS appels, médiane murale ; meilleure de SERIES séries au plus. */
+async function measure(op) {
+  let best = null;
+  for (let s = 0; s < SERIES && (best === null || best.cpu >= BOUND_MS); s++) {
+    const walls = [];
+    let result;
+    const cpu0 = cpuNow();
+    for (let r = 0; r < ROUNDS; r++) {
+      const start = performance.now();
+      result = await op();
+      walls.push(performance.now() - start);
+    }
+    const series = { cpu: (cpuNow() - cpu0) / ROUNDS, wall: median(walls), result, series: s + 1 };
+    if (best === null || series.cpu < best.cpu) best = series;
   }
+  return best;
+}
+
+test(`accueil sur base chargée (${ITEMS} objets, ${SCANS} scans, ${UNKNOWN} puces inconnues) : contenu complet, CPU sous ${BOUND_MS} ms`, async (t) => {
+  homeData(db); // échauffement
+  const core = await measure(() => homeData(db));
+  const data = core.result;
   assert.equal(data.movements.length, HOME_MOVEMENTS);
   assert.equal(data.chips.total, UNKNOWN);
   assert.equal(data.chips.chips.length, 3);
   assert.equal(data.counts.items, ITEMS);
-  const http_ms = [];
-  let res;
-  for (let i = 0; i < 5; i++) {
-    const start = performance.now();
-    res = await get('/');
-    http_ms.push(performance.now() - start);
-  }
+  await get('/'); // échauffement
+  const http = await measure(() => get('/'));
+  const res = http.result;
   assert.equal(res.status, 200);
   assert.ok(res.body.includes(`Voir les ${(UNKNOWN).toLocaleString('fr-FR')} nouvelles puces`));
-  t.diagnostic(`homeData : médiane ${median(server_ms).toFixed(1)} ms ; GET / (HTTPS complet) : médiane ${median(http_ms).toFixed(1)} ms`);
-  assert.ok(median(server_ms) < BOUND_MS, `homeData ${median(server_ms)} ms`);
-  assert.ok(median(http_ms) < BOUND_MS, `GET / ${median(http_ms)} ms`);
+  t.diagnostic(`homeData : CPU ${core.cpu.toFixed(1)} ms, mural ${core.wall.toFixed(1)} ms (série ${core.series}) ; `
+    + `GET / (HTTPS complet) : CPU ${http.cpu.toFixed(1)} ms, mural ${http.wall.toFixed(1)} ms (série ${http.series})`);
+  assert.ok(core.cpu < BOUND_MS, `homeData : CPU ${core.cpu.toFixed(1)} ms`);
+  assert.ok(http.cpu < BOUND_MS, `GET / : CPU ${http.cpu.toFixed(1)} ms`);
+  assert.ok(core.wall < WALL_MS, `homeData : mural ${core.wall.toFixed(1)} ms`);
+  assert.ok(http.wall < WALL_MS, `GET / : mural ${http.wall.toFixed(1)} ms`);
 });

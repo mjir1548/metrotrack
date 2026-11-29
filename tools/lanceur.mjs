@@ -18,6 +18,10 @@
 // - un profil Edge dédié (%LOCALAPPDATA%\MetroTrack\fenetre) isole la fenêtre du navigateur
 //   habituel de l'utilisateur : l'exception ci-dessus ne s'applique qu'à ce profil (Chromium
 //   n'honore d'ailleurs cette option qu'avec un --user-data-dir explicite) ;
+// - premier lancement (étape U7) : si le serveur a écrit un code d'installation
+//   (code-installation.txt à côté de la configuration, server/installation.js), la fenêtre s'ouvre
+//   directement sur /bienvenue?code=…, pour que l'installateur n'ait rien à taper. Le code n'est
+//   accepté que s'il a exactement la forme attendue, et n'est jamais affiché ni journalisé ici ;
 // - --arreter ne tue un processus qu'après avoir vérifié qu'il s'agit bien de node exécutant
 //   le server/main.js de CE projet, et qu'il écoute sur le port de CETTE configuration (un PID
 //   peut avoir été réattribué à un autre programme, ou désigner le serveur d'une autre config).
@@ -29,6 +33,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { connect } from 'node:tls';
 import { X509Certificate, createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
+import { SETUP_CODE_FILE, SETUP_CODE_FORMAT } from '../server/installation.js';
 
 export const PROJECT_ROOT = resolve(import.meta.dirname, '..');
 export const SERVER_MAIN = join(PROJECT_ROOT, 'server', 'main.js');
@@ -78,10 +83,29 @@ export function spkiFingerprint(certPem) {
   return createHash('sha256').update(spki).digest('base64');
 }
 
-/** Arguments de la fenêtre Edge (fonction pure). */
-export function edgeArguments({ port, spki, profileDir }) {
+/**
+ * Code d'installation écrit par le serveur à côté de la configuration, ou null (fichier absent,
+ * illisible ou de forme inattendue : la fenêtre s'ouvre alors sur l'accueil, qui explique).
+ */
+export function readSetupCode(config) {
+  let text;
+  try {
+    text = readFileSync(join(config.configDir, SETUP_CODE_FILE), 'utf8').trim();
+  } catch {
+    return null;
+  }
+  return SETUP_CODE_FORMAT.test(text) ? text : null;
+}
+
+/** Chemin à ouvrir : l'assistant avec son code s'il y en a un, sinon l'accueil (fonction pure). */
+export function launchPath(code) {
+  return code === null ? '/' : `/bienvenue?${new URLSearchParams({ code })}`;
+}
+
+/** Arguments de la fenêtre Edge (fonction pure). path : chemin à ouvrir (launchPath). */
+export function edgeArguments({ port, spki, profileDir, path = '/' }) {
   return [
-    `--app=https://localhost:${port}/`,
+    `--app=https://localhost:${port}${path}`,
     `--user-data-dir=${profileDir}`,
     '--no-first-run',
     '--window-size=1440,900',
@@ -358,9 +382,11 @@ async function main() {
       notify(`Microsoft Edge est introuvable. Ouvrez cette adresse dans un navigateur : ${url}`);
       return;
     }
-    const args = edgeArguments({ port: config.port, spki: spkiFingerprint(config.cert), profileDir: profileDir() });
+    const code = readSetupCode(config);
+    const args = edgeArguments({ port: config.port, spki: spkiFingerprint(config.cert), profileDir: profileDir(), path: launchPath(code) });
     openEdge(edge, args);
-    console.log(`fenêtre ouverte : ${url}`);
+    console.log(`fenêtre ouverte : ${url}${code === null ? '' : ' (installation)'}`); // jamais le code
+
   } catch (err) {
     console.error(`erreur : ${err.message}`);
     if (values['boite-erreur']) showMessage(`MetroTrack n'a pas pu démarrer :\n${err.message}`);

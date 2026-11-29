@@ -10,3 +10,6 @@ data/
 # Secrets de développement (clés de lecteurs)
 dev/
 *.key
+
+# Code d'installation à usage unique (écrit par le serveur tant qu'aucun compte n'existe)
+code-installation.txt

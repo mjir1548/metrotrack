@@ -805,3 +805,21 @@ Prérequis : Node 26.13+, OpenSSL en ligne de commande, et `sh` (Git Bash sous W
 - `dev` (U7) : assistant en 5 étapes, migration 008 (`settings`), `server/accounts.js` et `server/settings.js`, page Réglages (site, comptes). Premier compte accepté seulement depuis la boucle locale, atomique, avec la même protection CSRF et la même file argon2 que la connexion. Refus vérifié par une vraie requête depuis l'adresse du réseau local. 732 tests, parcours complet vérifié dans Edge avec et sans JS.
 - Orchestrateur : 732/732 ; capture de l'étape 1 relue.
 - **U7 commitée et poussée** (voir git log). Testeur, `revue-ux` et une **revue sécurité ciblée** lancés en parallèle : l'étape touche la création de comptes, une exception raisonnable à D-022.
+- Revue sécurité ciblée (U7) : **OK**, aucun bloquant.
+  - I1 : un code d'installation à usage unique en plus de la boucle locale (un logiciel local ou un relais pourrait sinon créer le premier compte).
+  - I2 : le créateur connaît le mot de passe de son collègue, sans moyen de le changer.
+  - I3 : pas de réauthentification pour les actions sur les comptes (reporté à l'audit complet).
+- `revue-ux` (U7) : « À corriger », 9 points importants : sortie de l'assistant contradictoire, appairage qui fait quitter l'assistant, identifiant refusé qui fait perdre les mots de passe, indicateur de solidité trop indulgent, textes de Réglages, nom du site tronqué. Elle remonte aussi le cas d'un mot de passe oublié.
+- Testeur (U7) : 737 tests, `u4-charge` stabilisé, parcours complet vérifié avec et sans JS. Bug : un compte désactivé pendant le hachage peut encore créer un collègue.
+- **Choix de l'orchestrateur** (D-022) :
+  - code d'installation transmis automatiquement par le lanceur (rien à taper) ;
+  - « Mon compte » (changer son mot de passe) ;
+  - réinitialisation du mot de passe d'un collègue, avec changement obligatoire à la connexion suivante.
+- Retour à `dev` (U7, aller-retour 2/3) : tous ces points.
+- `dev` (U7, aller-retour 2) : tout est fait.
+  - Code d'installation transmis par le lanceur, migration 009 (mot de passe à changer), « Mon compte », réinitialisation.
+  - Bug corrigé : l'auteur est revérifié actif dans la transaction.
+  - Toutes les retouches UX.
+  - 750 tests, parcours complet vérifié depuis le lanceur sur une base vide.
+- Orchestrateur : 750/750. Compléments consignés dans D-026.
+- **U7 (finitions) commitée et poussée** (voir git log). Démo relancée.

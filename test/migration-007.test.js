@@ -51,7 +51,7 @@ test('migration 007 : version 6 → 7, colonne name vide par défaut, données, 
 
     const db = openDb(path);
     try {
-      assert.equal(db.prepare('PRAGMA user_version').get().user_version, 8);
+      assert.equal(db.prepare('PRAGMA user_version').get().user_version, 9);
       assert.equal(dump(db), before, 'aucune donnée modifiée');
       assert.deepEqual(db.prepare('SELECT id, name FROM readers ORDER BY id').all().map((r) => ({ ...r })), [{ id: 1, name: '' }, { id: 2, name: '' }]);
       assert.deepEqual(schemaOf(db, 'trigger'), triggers);
@@ -72,7 +72,7 @@ test('migration 007 : version 6 → 7, colonne name vide par défaut, données, 
     }
     // Réouverture : rien n'est rejoué (ADD COLUMN échouerait sur une colonne existante).
     const again = openDb(path);
-    assert.equal(again.prepare('PRAGMA user_version').get().user_version, 8);
+    assert.equal(again.prepare('PRAGMA user_version').get().user_version, 9);
     again.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

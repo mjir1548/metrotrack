@@ -73,7 +73,7 @@ test('session créée : seul le SHA-256 du jeton est stocké, expiration à 8 h'
   assert.equal(row.expires_at, new Date(now + SESSION_TTL_MS).toISOString());
   assert.equal(SESSION_TTL_MS, 8 * 3600 * 1000);
   for (const value of Object.values(row)) assert.ok(!String(value).includes(token));
-  assert.deepEqual(findSession(db, token, now), { token, userId: 1, username: 'alice' });
+  assert.deepEqual(findSession(db, token, now), { token, userId: 1, username: 'alice', mustChange: false });
 });
 
 test('expiration absolue : valide juste avant 8 h, invalide à 8 h, jamais prolongée par l\'usage', () => {

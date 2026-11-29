@@ -18,8 +18,9 @@
 //   6. étape U6 : tuiles des postes à jour en direct, « Renommer » et « Ajouter un poste » sur
 //      place, panneaux de confirmation de la fiche d'un lecteur, et attente du premier scan sur
 //      la page de clé d'un lecteur ;
-//   7. étape U7 : indicateur de solidité du mot de passe et contrôle de la confirmation (nouveau
-//      compte), et saisie des postes ligne par ligne dans l'assistant de premier lancement.
+//   7. étape U7 : identifiant contrôlé à la frappe, indicateur de solidité du mot de passe et
+//      contrôle de la confirmation (nouveau compte, changement de mot de passe), saisie des postes
+//      ligne par ligne et attente du premier scan dans l'assistant ; aria-expanded du menu du compte.
 // Les deux premiers interrogent GET /api/recherche (server/web.js, searchApi), sur ce même
 // serveur ; le direct lit GET /api/direct et GET /api/puces-inconnues, sur ce même serveur.
 //
@@ -718,42 +719,114 @@
 
   // ------------------------------------------------------------ nouveau compte (étape U7)
 
-  // Indicateur de solidité du mot de passe (assistant, « Ajouter un collègue ») : calculé ici,
-  // sur la seule saisie, jamais envoyé ni gardé. Simple et honnête : longueur d'abord (la règle
-  // du serveur, MIN_PASSWORD_CHARS), puis variété (minuscules, majuscules, chiffres, autres). Le
-  // serveur reste seul juge (password.js) ; sans script, l'indicateur reste caché.
-  const MIN_PASSWORD_CHARS = 12; // = MIN_PASSWORD_CHARS de server/password.js
-  const STRENGTH_WORDS = ['', 'Trop court', 'Correct', 'Solide', 'Très solide'];
-  function passwordLevel(value) {
-    const length = [...value].length;
-    if (length === 0) return 0;
-    if (length < MIN_PASSWORD_CHARS) return 1;
-    const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((pattern) => pattern.test(value)).length;
-    if (length >= 24 || (length >= 18 && kinds >= 3)) return 4;
-    if (length >= 16 || kinds >= 3) return 3;
-    return 2;
+  // Identifiant contrôlé à la frappe (même règle que le serveur : USERNAME_FORMAT, password.js) :
+  // message ciblé et forme corrigée proposée (« claire.martin »). L'envoi est bloqué par
+  // setCustomValidity tant que l'identifiant est refusé : les mots de passe saisis restent dans
+  // la page (le serveur ne les réaffiche jamais).
+  const USERNAME_OK = /^[A-Za-z0-9._-]{1,64}$/;
+  /** Forme corrigée : accents retirés, espaces → point, autres caractères retirés. */
+  function suggestUsername(value) {
+    return value.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().replace(/\s+/g, '.')
+      .replace(/[^A-Za-z0-9._-]/g, '').replace(/\.{2,}/g, '.').toLowerCase().slice(0, 64);
   }
+  for (const input of document.querySelectorAll('input[data-verifier-identifiant]')) {
+    const box = document.getElementById(input.dataset.verifierIdentifiant);
+    if (!box) continue;
+    const check = () => {
+      const value = input.value;
+      if (value === '' || USERNAME_OK.test(value)) {
+        input.setCustomValidity('');
+        box.hidden = true;
+        box.replaceChildren();
+        return;
+      }
+      const suggestion = suggestUsername(value);
+      const text = /\s/.test(value) || /[^\x20-\x7e]/.test(value)
+        ? 'Pas d\'espace ni d\'accent'
+        : 'Seulement des lettres sans accent, des chiffres, le point, le tiret et le tiret bas';
+      input.setCustomValidity(`${text}.`);
+      box.hidden = false;
+      if (USERNAME_OK.test(suggestion)) {
+        const use = el('button', 'bouton bouton-secondaire bouton-petit', `Utiliser ${suggestion}`);
+        use.type = 'button';
+        use.addEventListener('click', () => {
+          input.value = suggestion;
+          check();
+          input.focus();
+        });
+        box.replaceChildren(el('span', '', `${text} : essayez ${suggestion}`), use);
+      } else {
+        box.replaceChildren(el('span', '', `${text}.`));
+      }
+    };
+    input.addEventListener('input', check);
+    check();
+  }
+
+  // Indicateur de solidité du mot de passe : calculé ici, sur la seule saisie, jamais envoyé ni
+  // gardé. Honnête : la longueur d'abord (la règle du serveur, MIN_PASSWORD_CHARS), mais un mot
+  // de passe fait de répétitions, de suites (azerty, 1234, abcd) ou qui contient l'identifiant est
+  // « facile à deviner » ; « Solide » seulement à partir de 16 caractères avec une espace (une
+  // phrase) ou une vraie variété. Le serveur reste seul juge (password.js) ; sans script,
+  // l'indicateur reste caché.
+  const MIN_PASSWORD_CHARS = 12; // = MIN_PASSWORD_CHARS de server/password.js
+  const KEYBOARD_RUNS = ['azertyuiop', 'qsdfghjklm', 'wxcvbn', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm', 'abcdefghijklmnopqrstuvwxyz', '01234567890'];
+  const COMMON_WORDS = ['motdepasse', 'password', 'metrotrack', 'azerty', 'qwerty', 'soleil', 'bonjour', 'admin'];
+  /** Vrai si le texte contient une suite de 4 caractères (clavier, alphabet, chiffres, dans un sens ou l'autre). */
+  function hasRun(text) {
+    for (const run of KEYBOARD_RUNS) {
+      const back = [...run].reverse().join('');
+      for (let i = 0; i + 4 <= run.length; i++) {
+        if (text.includes(run.slice(i, i + 4)) || text.includes(back.slice(i, i + 4))) return true;
+      }
+    }
+    return false;
+  }
+  function passwordLevel(value, owner) {
+    const chars = [...value];
+    if (chars.length === 0) return { level: 0, weak: false };
+    if (chars.length < MIN_PASSWORD_CHARS) return { level: 1, weak: false };
+    const lower = value.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+    const compact = lower.replace(/[\s._-]+/g, '');
+    const distinct = new Set(chars).size;
+    const weak = /(.)\1\1/.test(lower) || distinct < 6 || hasRun(compact)
+      || COMMON_WORDS.some((word) => compact.includes(word))
+      || (owner.length >= 3 && compact.includes(owner.toLowerCase().replace(/[._-]+/g, '')));
+    if (weak) return { level: 2, weak: true };
+    const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9\s]/].filter((pattern) => pattern.test(value)).length;
+    const phrase = /\S\s+\S/.test(value);
+    if (chars.length >= 20 && (phrase || kinds >= 3)) return { level: 4, weak: false };
+    if (chars.length >= 16 && (phrase || kinds >= 3)) return { level: 3, weak: false };
+    return { level: 2, weak: false };
+  }
+  const STRENGTH_WORDS = ['', 'Trop court', 'Correct', 'Solide', 'Très solide'];
   for (const input of document.querySelectorAll('input[data-solidite]')) {
     const meter = document.getElementById(input.dataset.solidite);
     const text = meter ? meter.querySelector('.solidite-texte') : null;
     if (!text) continue;
-    input.addEventListener('input', () => {
-      const level = passwordLevel(input.value);
+    const ownerField = input.dataset.identifiant ? document.getElementById(input.dataset.identifiant) : null;
+    const owner = () => (ownerField ? ownerField.value : input.dataset.nom ?? '');
+    const update = () => {
+      const { level, weak } = passwordLevel(input.value, owner());
       meter.hidden = level === 0;
-      meter.dataset.niveau = String(level);
-      text.textContent = level === 1
-        ? `Trop court : ${[...input.value].length} sur ${MIN_PASSWORD_CHARS} caractères`
-        : STRENGTH_WORDS[level];
-    });
+      meter.dataset.niveau = String(weak ? 1 : level);
+      if (level === 1) text.textContent = `Trop court : ${[...input.value].length} sur ${MIN_PASSWORD_CHARS} caractères`;
+      else if (weak) text.textContent = 'Facile à deviner : évitez les suites, les répétitions et votre identifiant';
+      else text.textContent = STRENGTH_WORDS[level];
+    };
+    input.addEventListener('input', update);
+    if (ownerField) ownerField.addEventListener('input', update);
   }
   // Confirmation : « identiques » ou « différents » dès que la seconde saisie n'est plus un
-  // simple début de la première (pas d'alerte pendant la frappe).
+  // simple début de la première (pas d'alerte pendant la frappe). Deux saisies différentes
+  // bloquent l'envoi (setCustomValidity) : rien n'est perdu.
   for (const input of document.querySelectorAll('input[data-confirme]')) {
     const first = document.getElementById(input.dataset.confirme);
     const state = document.getElementById(`${input.id}-etat`);
     if (!first || !state) continue;
     const update = () => {
       const same = input.value === first.value;
+      input.setCustomValidity(same || input.value === '' ? '' : 'Les deux mots de passe sont différents.');
       if (input.value === '' || (!same && first.value.startsWith(input.value))) {
         state.hidden = true;
         return;
@@ -764,6 +837,18 @@
     };
     input.addEventListener('input', update);
     first.addEventListener('input', update);
+  }
+
+  // Menu du compte (pastille) : ouvert par le focus (feuille de style, sans script) ; aria-expanded
+  // le dit aussi aux lecteurs d'écran.
+  const accountZone = document.querySelector('.compte');
+  const accountButton = accountZone ? accountZone.querySelector('.compte-bouton') : null;
+  if (accountButton) {
+    accountButton.setAttribute('aria-expanded', 'false');
+    accountZone.addEventListener('focusin', () => accountButton.setAttribute('aria-expanded', 'true'));
+    accountZone.addEventListener('focusout', (event) => {
+      if (!accountZone.contains(event.relatedTarget)) accountButton.setAttribute('aria-expanded', 'false');
+    });
   }
 
   // ------------------------------------------------------------ assistant : « Vos postes » (étape U7)
@@ -1018,6 +1103,8 @@
   }
 
   const appPage = document.body.classList.contains('page-app');
+  // Page de clé de l'assistant (étape U7) : hors de l'application, mais elle attend le premier scan.
+  const wizardKey = document.body.classList.contains('page-assistant') && document.getElementById('attente-lecteur') !== null;
   const itemMatch = /^\/items\/([1-9][0-9]{0,15})(\/puce)?$/.exec(window.location.pathname);
   const currentItem = itemMatch && !itemMatch[2] ? Number(itemMatch[1]) : null;
   const giveChipItem = itemMatch && itemMatch[2] ? Number(itemMatch[1]) : null;
@@ -1790,6 +1877,8 @@
     waiting.classList.add('attente-lecteur--ok');
     waiting.replaceChildren(icon('valide'), el('span', '', `Ce lecteur fonctionne : premier scan reçu (${placeText(e)})`));
     waitingHint?.remove();
+    // Assistant : « Continuer l'installation » reste le bouton principal (pas de « Voir le poste »).
+    if (waiting.dataset.assistant === '1') return;
     // Suite logique : voir le poste (ou le lecteur, s'il n'est rattaché à aucun poste).
     const next = linkButton('bouton', isId(e.posteId) ? `/stations/${e.posteId}` : `/readers/${waitingId}`, null, isId(e.posteId) ? 'Voir le poste' : 'Voir le lecteur');
     const actions = document.querySelector('.actions-formulaire');
@@ -1818,8 +1907,9 @@
       itemChanged(e);
       return;
     }
-    // Accueil : la ligne « Nouveau » et « À traiter » suffisent, pas de notification.
-    if (!recent || onHome) return;
+    // Accueil : la ligne « Nouveau » et « À traiter » suffisent, pas de notification. Assistant :
+    // seule l'attente du premier scan compte.
+    if (!recent || onHome || wizardKey) return;
     if (e.type === 'scan' && e.inconnu && giveChipItem === null && !chipCards) {
       // Liens vers la liste tant que le numéro n'est pas connu, puis vers la puce elle-même.
       const create = linkButton('bouton bouton-petit', '/chips', null, 'Créer une fiche');
@@ -1892,7 +1982,7 @@
     }
   }
 
-  if (appPage && typeof EventSource === 'function') {
+  if ((appPage || wizardKey) && typeof EventSource === 'function') {
     connect();
     document.addEventListener('visibilitychange', () => {
       // Page de clé en attente du premier scan : le flux reste ouvert onglet caché (on configure

@@ -6,8 +6,10 @@ import assert from 'node:assert/strict';
 import { openDb } from '../server/db.js';
 import { validateSiteName, getSiteName, setSiteName, MAX_SITE_NAME_CHARS } from '../server/settings.js';
 import {
-  hasUsers, validateNewAccount, createFirstAccount, createAccount, listAccounts, deactivateAccount, USERNAME_RULE,
+  hasUsers, validateNewAccount, validateNewPassword, createFirstAccount, isFirstAccount, createAccount, listAccounts, deactivateAccount,
+  resetPassword, changePassword, passwordHashOf, USERNAME_RULE,
 } from '../server/accounts.js';
+import { newSetupCode, setupCodeMatches, SETUP_CODE_FORMAT } from '../server/installation.js';
 import { hashPassword, argon2Stats } from '../server/password.js';
 import { createSession, findSession } from '../server/sessions.js';
 import { isLoopback, MAX_WIZARD_ROWS } from '../server/web.js';
@@ -20,9 +22,9 @@ const E_ACUTE_DECOMPOSED = `e${String.fromCodePoint(0x301)}`;
 const fresh = () => openDb(':memory:');
 const auditRows = (db, action) => db.prepare('SELECT user_id, entity_id, details FROM audit_log WHERE action = ? ORDER BY id').all(action);
 
-test('migration 008 : table settings (clé fermée, valeur bornée à 100), version 8, aucune ligne au départ', () => {
+test('migration 008 : table settings (clé fermée, valeur bornée à 100), version 9 (avec 009), aucune ligne au départ', () => {
   const db = fresh();
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 8);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 9);
   assert.deepEqual(db.prepare('SELECT * FROM settings').all(), []);
   db.prepare("INSERT INTO settings (key, value) VALUES ('site_name', ?)").run('x'.repeat(100));
   assert.throws(() => db.prepare("INSERT INTO settings (key, value) VALUES ('autre', 'x')").run(), /CHECK/);
@@ -123,7 +125,7 @@ test('ajout d\'un collègue : identifiant unique sans tenir compte de la casse, 
   assert.equal(rows[1].user_id, claire);
   assert.equal(rows[1].entity_id, bob.id);
   // La liste ne contient jamais l'empreinte.
-  assert.deepEqual(Object.keys(listAccounts(db)[0]).sort(), ['active', 'created_at', 'id', 'username']);
+  assert.deepEqual(Object.keys(listAccounts(db)[0]).sort(), ['active', 'created_at', 'id', 'must_change_password', 'username']);
   db.close();
 });
 
@@ -162,4 +164,103 @@ test('hachage abandonné si le client est parti (skip) : aucun calcul lancé, r�
   assert.equal(await hashPassword('une phrase longue', { skip: () => true }), null);
   assert.equal(argon2Stats().started, before);
   assert.match(await hashPassword('une phrase longue'), /^\$argon2id\$v=19\$m=19456,t=2,p=1\$/);
+});
+
+// ---------------------------------------------------------------- aller-retour 2
+
+test('migration 009 : must_change_password (0 par défaut, 0 ou 1 seulement)', () => {
+  const db = fresh();
+  db.prepare("INSERT INTO users (username, password_hash, created_at) VALUES ('a', 'x', ?)").run(NOW);
+  assert.equal(db.prepare('SELECT must_change_password FROM users').get().must_change_password, 0);
+  assert.throws(() => db.prepare('UPDATE users SET must_change_password = 2').run(), /CHECK/);
+  db.close();
+});
+
+test('compte ajouté par un collègue : mot de passe temporaire ; auteur désactivé entre-temps → rien n\'est créé', () => {
+  const db = fresh();
+  const { id: claire } = createFirstAccount(db, 'claire', 'x', NOW);
+  assert.equal(db.prepare('SELECT must_change_password FROM users WHERE id = ?').get(claire).must_change_password, 0);
+  const { id: bob } = createAccount(db, claire, 'bob', 'x', NOW);
+  assert.equal(db.prepare('SELECT must_change_password FROM users WHERE id = ?').get(bob).must_change_password, 1);
+  assert.equal(isFirstAccount(db, claire), true);
+  assert.equal(isFirstAccount(db, bob), false);
+  db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(bob);
+  assert.equal(createAccount(db, bob, 'mallory', 'x', NOW), 'actor_inactive');
+  assert.equal(resetPassword(db, bob, claire, 'y', NOW), 'actor_inactive');
+  assert.equal(createAccount(db, 999, 'mallory', 'x', NOW), 'actor_inactive');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM users WHERE username = 'mallory'").get().n, 0);
+  db.close();
+});
+
+test('désactivation : auteur désactivé entre-temps → refusé, rien n\'est écrit', () => {
+  const db = fresh();
+  const { id: a } = createFirstAccount(db, 'a', 'x', NOW);
+  const { id: b } = createAccount(db, a, 'b', 'x', NOW);
+  const { id: c } = createAccount(db, a, 'c', 'x', NOW);
+  db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(a);
+  assert.equal(deactivateAccount(db, a, b, NOW), 'actor_inactive');
+  assert.equal(db.prepare('SELECT active FROM users WHERE id = ?').get(b).active, 1);
+  assert.deepEqual(deactivateAccount(db, c, b, NOW), { username: 'b', sessions: 0 });
+  db.close();
+});
+
+test('réinitialisation : autre compte actif seulement ; temporaire ; sessions fermées ; audit sans secret', () => {
+  const db = fresh();
+  const { id: claire } = createFirstAccount(db, 'claire', 'x', NOW);
+  const { id: bob } = createAccount(db, claire, 'bob', 'x', NOW);
+  db.prepare('UPDATE users SET must_change_password = 0 WHERE id = ?').run(bob);
+  const bobToken = createSession(db, bob);
+  assert.equal(resetPassword(db, claire, claire, 'h', NOW), 'self');
+  assert.equal(resetPassword(db, claire, 999, 'h', NOW), 'no_user');
+  assert.deepEqual(resetPassword(db, claire, bob, '$argon2id$nouvelle', NOW), { username: 'bob' });
+  const row = db.prepare('SELECT password_hash, must_change_password FROM users WHERE id = ?').get(bob);
+  assert.deepEqual({ ...row }, { password_hash: '$argon2id$nouvelle', must_change_password: 1 });
+  assert.equal(findSession(db, bobToken), null);
+  const audit = db.prepare("SELECT user_id, entity_id, details FROM audit_log WHERE action = 'user.password_reset'").get();
+  assert.deepEqual({ ...audit, details: JSON.parse(audit.details) }, { user_id: claire, entity_id: bob, details: { username: 'bob' } });
+  db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(bob);
+  assert.equal(resetPassword(db, claire, bob, 'h', NOW), 'inactive');
+  db.close();
+});
+
+test('changement de son mot de passe : indicateur remis à 0, autres sessions fermées, la sienne gardée ; audit', () => {
+  const db = fresh();
+  const { id: claire } = createFirstAccount(db, 'claire', 'x', NOW);
+  const { id: bob } = createAccount(db, claire, 'bob', 'x', NOW);
+  const mine = createSession(db, bob);
+  const other = createSession(db, bob);
+  assert.equal(findSession(db, mine).mustChange, true);
+  assert.equal(passwordHashOf(db, bob), 'x');
+  assert.deepEqual(changePassword(db, bob, '$argon2id$neuf', mine, NOW), { sessions: 1 });
+  assert.equal(findSession(db, mine).mustChange, false);
+  assert.equal(findSession(db, other), null);
+  assert.equal(passwordHashOf(db, bob), '$argon2id$neuf');
+  const audit = db.prepare("SELECT user_id, details FROM audit_log WHERE action = 'user.password_change'").get();
+  assert.deepEqual({ user_id: audit.user_id, details: JSON.parse(audit.details) }, { user_id: bob, details: { username: 'bob' } });
+  db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(bob);
+  assert.equal(changePassword(db, bob, 'h', mine, NOW), 'inactive');
+  assert.equal(passwordHashOf(db, bob), null);
+  db.close();
+});
+
+test('nouveau mot de passe : mêmes règles que pour un compte (longueur, confirmation)', () => {
+  assert.deepEqual(validateNewPassword({ password: 'une phrase longue', confirm: 'une phrase longue' }), {});
+  assert.match(validateNewPassword({ password: 'court', confirm: 'court' }).password, /au moins 12/);
+  assert.match(validateNewPassword({ password: 'une phrase longue', confirm: 'autre' }).confirm, /pas identiques/);
+});
+
+test('code d\'installation : 12 caractères sans ambiguïté, groupés ; comparaison tolérante à la casse et aux tirets, stricte sinon', () => {
+  const seen = new Set();
+  for (let i = 0; i < 200; i++) {
+    const code = newSetupCode();
+    assert.match(code, SETUP_CODE_FORMAT);
+    assert.doesNotMatch(code, /[01IOL]/);
+    seen.add(code);
+  }
+  assert.equal(seen.size, 200);
+  const code = 'K7QM-3ZTX-8HDA';
+  for (const ok of [code, 'k7qm-3ztx-8hda', 'K7QM3ZTX8HDA', ' K7QM 3ZTX 8HDA ']) assert.equal(setupCodeMatches(code, ok), true, ok);
+  for (const ko of ['K7QM-3ZTX-8HDB', 'K7QM-3ZTX-8HD', '', null, undefined, 42, 'x'.repeat(65), `${code}A`]) assert.equal(setupCodeMatches(code, ko), false, String(ko));
+  // Aucun code (déjà utilisé) : rien ne correspond, pas même une chaîne vide.
+  for (const expected of [null, '']) assert.equal(setupCodeMatches(expected, ''), false);
 });

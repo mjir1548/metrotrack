@@ -48,8 +48,10 @@ import { homeData, isOnboarding, recentMovements } from './accueil.js';
 import { itemEvent, parseEventId } from './direct.js';
 import { getSiteName, setSiteName, validateSiteName } from './settings.js';
 import {
-  hasUsers, validateNewAccount, createFirstAccount, createAccount, listAccounts, getAccount, deactivateAccount, DUPLICATE_USERNAME,
+  hasUsers, validateNewAccount, validateNewPassword, createFirstAccount, isFirstAccount, createAccount, listAccounts, getAccount,
+  deactivateAccount, passwordHashOf, changePassword, resetPassword, DUPLICATE_USERNAME,
 } from './accounts.js';
+import { setupCodeMatches } from './installation.js';
 import {
   loginPage as loginView, forbiddenPage, errorPage, inventoryPage, itemPage as itemView, itemNotFoundPage, BUSY_MESSAGE,
   LOGIN_EXPIRED_MESSAGE, SESSION_EXPIRED_MESSAGE,
@@ -59,8 +61,9 @@ import {
   replaceReaderPage as replaceView, readerRenamePage, readerKeyPage, readerNotFoundPage, readerInactivePage, readerIdsExhaustedPage,
   chipsPage, associateSearchPage, associateConfirmPage, chipNotFoundPage, chipKnownPage, searchResult,
   itemHistoryPage, giveChipPage as giveChipView, detachChipPage as detachChipView, homePage as homeView, chipResult,
-  welcomePage as welcomeView, notConfiguredPage, wizardSitePage, wizardStationsPage, wizardReadersPage, wizardDonePage,
-  settingsPage, deactivateAccountPage as deactivateAccountView, accountRefusedPage, accountNotFoundPage,
+  welcomePage as welcomeView, notConfiguredPage, setupCodePage, wizardSitePage, wizardStationsPage, wizardReadersPage, wizardKeyPage,
+  wizardDonePage, settingsPage, deactivateAccountPage as deactivateAccountView, accountRefusedPage, accountNotFoundPage,
+  resetPasswordPage as resetPasswordView, accountPage,
 } from './views.js';
 
 // Délai avant la réponse à un échec de connexion (ralentit les essais successifs ; la
@@ -189,12 +192,14 @@ const ROUTES = {
   '/bienvenue': { GET: welcomePage, POST: firstAccount },
   '/bienvenue/site': { GET: wizardSite, POST: wizardSiteAction },
   '/bienvenue/postes': { GET: wizardStations, POST: wizardStationsAction },
-  '/bienvenue/lecteurs': { GET: wizardReaders },
+  '/bienvenue/lecteurs': { GET: wizardReaders, POST: wizardReaderAction },
   '/bienvenue/pret': { GET: wizardDone },
   // Réglages (étape U7) : nom du site, comptes.
   '/reglages': { GET: settings },
   '/reglages/site': { POST: siteAction },
   '/reglages/comptes': { POST: addAccountAction },
+  // Mon compte (étape U7) : changer son mot de passe.
+  '/mon-compte': { GET: myAccount, POST: changePasswordAction },
 };
 // Pages d'une entité : <préfixe><id> et <préfixe><id>/<action>. Le segment <id> est validé
 // par le gestionnaire (entier strict) ; tout autre chemin sous le préfixe (/items/1/x,
@@ -224,6 +229,7 @@ const READER_ROUTES = {
 // Comptes (étape U7) : seulement /reglages/comptes/<id>/desactiver (pas de page par compte).
 const ACCOUNT_ROUTES = {
   desactiver: { GET: deactivateAccountPage, POST: deactivateAccountAction },
+  'mot-de-passe': { GET: resetPasswordPage, POST: resetPasswordAction },
 };
 const ENTITY_ROUTES = [['/items/', ITEM_ROUTES], ['/stations/', STATION_ROUTES], ['/readers/', READER_ROUTES], ['/reglages/comptes/', ACCOUNT_ROUTES]];
 // Puces inconnues (étape 7) : /chips/<UID>/new, /chips/<UID>/associate et
@@ -276,6 +282,13 @@ export function handleWeb(ctx, path, req, res) {
   if (path !== WELCOME_PATH && !path.startsWith('/static/') && !path.startsWith('/api/') && !hasUsers(ctx.db)) {
     res.setHeader('Connection', 'close'); // corps éventuel non lu
     return redirect(res, WELCOME_PATH);
+  }
+  // Mot de passe temporaire (donné par un collègue, migration 009) : tant qu'il n'est pas changé,
+  // seules « Mon compte » et la déconnexion répondent ; les API JSON refusent (403).
+  if (path !== ACCOUNT_PATH && path !== '/logout' && !path.startsWith('/static/') && currentSession(ctx, req)?.mustChange) {
+    res.setHeader('Connection', 'close'); // corps éventuel non lu
+    if (path.startsWith('/api/')) return sendJson(res, 403, { erreur: 'mot_de_passe' });
+    return redirect(res, ACCOUNT_PATH);
   }
   const resolved = resolveRoute(path);
   if (!resolved) return sendErrorPage(res, 404, isConnected(ctx, req));
@@ -843,8 +856,7 @@ function newReaderPage(ctx, req, res) {
   const preset = parseItemId(queryParam(req, 'poste') ?? '');
   const stations = listStations(ctx.db);
   const known = preset !== null && stations.some((station) => String(station.id) === String(preset));
-  // ?assistant=1 : ouvert depuis l'assistant (étape U7) ; la page de clé y ramènera.
-  sendHtml(res, 200, readerFormPage(pageUser(ctx, session), { stations, selected: known ? String(preset) : '', wizard: queryParam(req, 'assistant') === '1' }));
+  sendHtml(res, 200, readerFormPage(pageUser(ctx, session), { stations, selected: known ? String(preset) : '' }));
 }
 
 function createReaderAction(ctx, req, res) {
@@ -854,9 +866,8 @@ function createReaderAction(ctx, req, res) {
     const stationId = stationChoice(form);
     // Formulaire réaffiché en 400 avec les deux erreurs possibles (nom, poste) et la saisie
     // nettoyée ; rien n'est écrit tant que le nom est invalide.
-    const wizard = form.get('assistant') === '1'; // assistant de premier lancement (étape U7)
     const again = (stationError) => sendHtml(res, 400, readerFormPage(user, {
-      stations: listStations(ctx.db), selected: form.get('station') ?? '', error: stationError, name: name.name, nameError: name.error, wizard,
+      stations: listStations(ctx.db), selected: form.get('station') ?? '', error: stationError, name: name.name, nameError: name.error,
     }));
     if (!name.ok) return again(stationId === undefined ? STATION_GONE : null);
     const outcome = stationId === undefined ? 'no_station' : createReader(ctx.db, session.userId, stationId, undefined, name.name);
@@ -867,7 +878,7 @@ function createReaderAction(ctx, req, res) {
     }
     ctx.log(`lecteur ${outcome.id} créé par ${session.username}`); // jamais la clé
     // Démarrage guidé : la page de clé reste affichée ; son bouton ramène à l'accueil.
-    sendKeyPage(res, user, outcome, null, isOnboarding(ctx.db), wizard);
+    sendKeyPage(res, user, outcome, null, isOnboarding(ctx.db));
   });
 }
 
@@ -980,10 +991,8 @@ function replaceReaderAction(ctx, req, res, idText) {
  * contient), avec Cache-Control: no-store (sendHtml). Format : 64 caractères hexadécimaux en
  * minuscules, celui du fichier lu par tools/simulateur.js --key-file.
  */
-function sendKeyPage(res, user, created, oldId, home = false, wizard = false) {
-  sendHtml(res, 200, readerKeyPage(user, {
-    id: created.id, name: created.name, station: created.station, keyHex: created.key.toString('hex'), oldId, home, wizard,
-  }));
+function sendKeyPage(res, user, created, oldId, home = false) {
+  sendHtml(res, 200, readerKeyPage(user, { id: created.id, name: created.name, station: created.station, keyHex: created.key.toString('hex'), oldId, home }));
 }
 
 /** Lecteur désigné par le segment d'URL, ou null après avoir répondu 404 (format invalide ou inexistant). */
@@ -1144,14 +1153,17 @@ function associateChipAction(ctx, req, res, uidText, itemIdText) {
 //     lui-même) ET (2) aucun compte n'existe. Sinon 404 : page « pas encore configuré » s'il n'y a
 //     pas de compte (un autre PC du réseau), page introuvable habituelle sinon. Les deux
 //     conditions sont revérifiées à l'envoi du formulaire, avant de lire le corps ;
+//   - (3) le CODE D'INSTALLATION à usage unique (server/installation.js) est exigé, à l'affichage
+//     (?code=, transmis par le lanceur) comme à l'envoi (champ caché), comparé en temps constant :
+//     un autre programme ou une autre session du même PC ne peut pas prendre la main sur
+//     l'installation. Il est oublié dès le premier compte créé ;
 //   - l'adresse vérifiée est celle du socket (req.socket.remoteAddress), jamais un en-tête
 //     (X-Forwarded-For…) qu'un client pourrait écrire. LIMITE : un relais installé sur le PC
 //     lui-même (proxy inverse) ferait paraître locales toutes les connexions ; il n'y en a pas
-//     dans l'architecture (un seul déployable, TLS terminé par ce serveur) ;
+//     dans l'architecture (un seul déployable, TLS terminé par ce serveur). Le code reste exigé ;
 //   - CSRF : comme la connexion (D-011), Origin égale à https://Host, puis jeton de double
-//     soumission (cookie __Host-mt_login_csrf = champ du formulaire). Une page d'un autre site
-//     ouverte sur ce PC ne peut donc pas créer le compte à la place de l'utilisateur. Le
-//     « rebinding DNS » (faire passer un autre site pour 127.0.0.1) échoue sur le certificat TLS ;
+//     soumission (cookie __Host-mt_login_csrf = champ du formulaire). Le « rebinding DNS » (faire
+//     passer un autre site pour 127.0.0.1) échoue sur le certificat TLS ;
 //   - le mot de passe suit la règle de user-add (password.js, D-011), est haché par la même file
 //     argon2 bornée (503 si pleine, aucun calcul si le client est parti), n'est jamais réaffiché,
 //     journalisé ni audité ;
@@ -1164,9 +1176,9 @@ function associateChipAction(ctx, req, res, uidText, itemIdText) {
 const WELCOME_PATH = '/bienvenue';
 // Adresses de la boucle locale, telles que Node les présente (IPv4, IPv6, IPv4 dans IPv6).
 const LOOPBACK_ADDRESSES = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
-// Plafond du formulaire du premier compte : identifiant + deux mots de passe (≤ 1 Kio chacun,
-// jusqu'à 3 fois plus une fois encodés en %XX) + jeton.
-const MAX_ACCOUNT_FORM_BYTES = 8192;
+// Plafond des formulaires de compte : identifiant + trois mots de passe au plus (≤ 1 Kio chacun,
+// jusqu'à 3 fois plus une fois encodés en %XX) + jetons.
+const MAX_ACCOUNT_FORM_BYTES = 12288;
 // Lignes de l'étape « Vos postes » : 3 à l'affichage, 3 de plus par « Ajouter des lignes », au
 // plus MAX_WIZARD_ROWS. Au-delà, l'envoi ne vient pas de nos pages : 400 sans réaffichage.
 const WIZARD_BLANK_ROWS = 3;
@@ -1182,20 +1194,29 @@ function setupAllowed(ctx, req) {
   return isLoopback(req.socket.remoteAddress) && !hasUsers(ctx.db);
 }
 
-/** Refus de /bienvenue (404, connexion fermée : le corps éventuel n'est pas lu). */
+/**
+ * Refus de /bienvenue (404, connexion fermée : le corps éventuel n'est pas lu). Journal : seuls
+ * les ENVOIS refusés depuis une autre machine (tentative de créer le compte), pas chaque page
+ * consultée (un autre PC qui recharge la page ne remplit pas le journal).
+ */
 function setupRefused(ctx, req, res) {
   res.setHeader('Connection', 'close');
   if (hasUsers(ctx.db)) return sendErrorPage(res, 404, isConnected(ctx, req));
-  ctx.log(`assistant de premier lancement refusé : connexion depuis ${req.socket.remoteAddress ?? '-'}, hors de ce PC`);
+  if (req.method === 'POST') ctx.log(`assistant de premier lancement : envoi refusé depuis ${req.socket.remoteAddress ?? '-'}, hors de ce PC`);
   sendHtml(res, 404, notConfiguredPage());
 }
 
 function welcomePage(ctx, req, res) {
   if (!setupAllowed(ctx, req)) return setupRefused(ctx, req, res);
+  const given = queryParam(req, 'code');
+  if (!setupCodeMatches(ctx.setup.code, given)) {
+    // Sans code (ou code faux) : la page explique où le trouver. Rien d'autre n'est montré.
+    return sendHtml(res, given === null ? 200 : 403, setupCodePage({ wrong: given !== null, available: ctx.setup.code !== null }));
+  }
   // Jeton de double soumission, comme GET /login (réutilisé s'il est déjà présent et bien formé).
   const existing = readCookies(req).get(LOGIN_CSRF_COOKIE);
   const csrf = isTokenFormat(existing) ? existing : newToken();
-  sendHtml(res, 200, welcomeView(csrf), [loginCsrfCookie(csrf)]);
+  sendHtml(res, 200, welcomeView(csrf, { code: ctx.setup.code }), [loginCsrfCookie(csrf)]);
 }
 
 function firstAccount(ctx, req, res) {
@@ -1203,17 +1224,23 @@ function firstAccount(ctx, req, res) {
   if (!setupAllowed(ctx, req)) return setupRefused(ctx, req, res);
   if (!originMatchesHost(req)) return forbidden(ctx, req, res, 'origin', remote);
   readForm(ctx, req, res, MAX_ACCOUNT_FORM_BYTES, (form) => {
+    if (!setupCodeMatches(ctx.setup.code, form.get('code'))) {
+      ctx.log(`assistant : code d'installation absent ou faux, depuis ${remote}`);
+      res.setHeader('Connection', 'close');
+      return sendHtml(res, 403, setupCodePage({ wrong: true, available: ctx.setup.code !== null }));
+    }
+    const code = ctx.setup.code; // réaffiché seulement dans le champ caché, et seulement s'il était juste
     const csrfCookie = readCookies(req).get(LOGIN_CSRF_COOKIE);
     // Page restée ouverte plus de 10 min (cookie expiré, champ bien formé) : formulaire
     // réaffiché avec un nouveau jeton, sans aucune écriture ni calcul (comme la connexion).
     if (csrfCookie === undefined && isTokenFormat(form.get('csrf'))) {
       const csrf = newToken();
       const shown = USERNAME_FORMAT.test(form.get('username') ?? '') ? form.get('username') : '';
-      return sendHtml(res, 200, welcomeView(csrf, { username: shown, message: LOGIN_EXPIRED_MESSAGE }), [loginCsrfCookie(csrf)]);
+      return sendHtml(res, 200, welcomeView(csrf, { code, username: shown, message: LOGIN_EXPIRED_MESSAGE }), [loginCsrfCookie(csrf)]);
     }
     if (!isTokenFormat(csrfCookie) || !safeEqual(form.get('csrf'), csrfCookie)) return forbidden(ctx, req, res, 'csrf', remote);
     const checked = validateNewAccount({ username: form.get('username'), password: form.get('password'), confirm: form.get('confirm') });
-    if (!checked.ok) return sendHtml(res, 400, welcomeView(csrfCookie, { username: checked.username, errors: checked.errors }), [loginCsrfCookie(csrfCookie)]);
+    if (!checked.ok) return sendHtml(res, 400, welcomeView(csrfCookie, { code, username: checked.username, errors: checked.errors }), [loginCsrfCookie(csrfCookie)]);
     // Compte créé entre-temps (autre onglet) : inutile de hacher.
     if (hasUsers(ctx.db)) return redirect(res, '/login?info=compte');
     hashPassword(form.get('password'), { skip: () => req.socket.destroyed }).then((hash) => {
@@ -1223,6 +1250,7 @@ function firstAccount(ctx, req, res) {
         ctx.log(`assistant : premier compte déjà créé par un autre envoi, depuis ${remote}`);
         return redirect(res, '/login?info=compte');
       }
+      ctx.setup.used(); // code d'installation oublié (et son fichier supprimé : server/main.js)
       const token = createSession(ctx.db, outcome.id);
       ctx.log(`premier compte créé par l'assistant : ${checked.username}, depuis ${remote}`); // jamais le mot de passe
       redirect(res, '/bienvenue/site?ok=compte', [sessionCookie(token), clearCookie(LOGIN_CSRF_COOKIE)]);
@@ -1230,11 +1258,23 @@ function firstAccount(ctx, req, res) {
       if (err.code === 'ARGON2_BUSY') {
         ctx.log(`assistant : file argon2 pleine, depuis ${remote}`);
         res.setHeader('Connection', 'close');
-        return sendHtml(res, 503, welcomeView(csrfCookie, { username: checked.username, message: BUSY_MESSAGE }));
+        return sendHtml(res, 503, welcomeView(csrfCookie, { code, username: checked.username, message: BUSY_MESSAGE }));
       }
       ctx.fail(err);
     });
   });
+}
+
+/**
+ * Page où reprendre l'assistant après une reconnexion (suggestion de la revue UX) : seulement
+ * pour le compte créé par l'assistant, tant qu'aucun poste ni aucun objet n'existe. Sinon
+ * l'accueil, dont le démarrage guidé (D-024) prend le relais.
+ */
+function afterLogin(db, userId) {
+  if (!isFirstAccount(db, userId)) return '/';
+  const { stations, items } = db.prepare('SELECT (SELECT COUNT(*) FROM stations) AS stations, (SELECT COUNT(*) FROM items) AS items').get();
+  if (stations > 0 || items > 0) return '/';
+  return getSiteName(db) === '' ? '/bienvenue/site' : '/bienvenue/postes';
 }
 
 function wizardSite(ctx, req, res) {
@@ -1252,11 +1292,16 @@ function wizardSiteAction(ctx, req, res) {
   });
 }
 
+/** Postes dans l'ordre de leur saisie (l'assistant les montre comme on les a tapés). */
+function stationsInOrder(db) {
+  return db.prepare('SELECT id, name FROM stations ORDER BY id').all();
+}
+
 function wizardStations(ctx, req, res) {
   const session = currentSession(ctx, req);
   if (!session) return redirect(res, '/login');
   const rows = Array.from({ length: WIZARD_BLANK_ROWS }, () => ({ value: '', error: null }));
-  sendHtml(res, 200, wizardStationsPage(pageUser(ctx, session), { existing: listStations(ctx.db), rows }));
+  sendHtml(res, 200, wizardStationsPage(pageUser(ctx, session), { existing: stationsInOrder(ctx.db), rows }));
 }
 
 /**
@@ -1273,7 +1318,7 @@ function wizardStationsAction(ctx, req, res) {
       ctx.log(`étape « Vos postes » refusée : ${names.length} lignes (plafond ${MAX_WIZARD_ROWS})`);
       return sendErrorPage(res, 400, true);
     }
-    const existing = listStations(ctx.db);
+    const existing = stationsInOrder(ctx.db);
     const rows = names.map((name) => ({ value: validateStationInput({ name, description: '' }).form.name, error: null }));
     if (form.get('action') === ADD_ROWS_ACTION) {
       const filled = rows.filter((row) => row.value !== '');
@@ -1310,13 +1355,46 @@ function wizardStationsAction(ctx, req, res) {
   });
 }
 
+/** Postes (ordre de saisie) et leurs lecteurs actifs, pour l'étape « Vos lecteurs ». */
+function wizardReaderStations(db) {
+  return stationsInOrder(db).map((station) => ({
+    ...station, readers: stationReaders(db, station.id).filter((reader) => reader.active === 1),
+  }));
+}
+
 function wizardReaders(ctx, req, res) {
   const session = currentSession(ctx, req);
   if (!session) return redirect(res, '/login');
-  const stations = listStations(ctx.db).map((station) => ({
-    ...station, readers: stationReaders(ctx.db, station.id).filter((reader) => reader.active === 1),
-  }));
-  sendHtml(res, 200, wizardReadersPage(pageUser(ctx, session), { stations }));
+  sendHtml(res, 200, wizardReadersPage(pageUser(ctx, session), { stations: wizardReaderStations(ctx.db) }));
+}
+
+/**
+ * « Appairer un lecteur » depuis l'assistant : envoi direct (poste connu, nom facultatif), même
+ * création que /readers/new (readers.js, createReader : transaction et audit), puis la page de
+ * clé dans la mise en page de l'assistant. Même règle de sécurité : la clé n'apparaît que dans
+ * cette réponse (sendHtml : no-store), jamais dans une URL ni dans le journal.
+ */
+function wizardReaderAction(ctx, req, res) {
+  postForm(ctx, req, res, (session, form) => {
+    const user = pageUser(ctx, session);
+    const stationId = parseItemId(form.get('station') ?? '');
+    const name = validateReaderName(form.get('name'));
+    const again = (error) => sendHtml(res, 400, wizardReadersPage(user, {
+      stations: wizardReaderStations(ctx.db), error: { station: String(stationId), name: name.name, text: error },
+    }));
+    if (stationId === null) return again(STATION_GONE);
+    if (!name.ok) return again(name.error);
+    const outcome = createReader(ctx.db, session.userId, stationId, undefined, name.name);
+    if (outcome === 'no_station') return again(STATION_GONE);
+    if (outcome === 'ids_exhausted') {
+      ctx.log('création de lecteur refusée : plus aucun numéro de lecteur disponible');
+      return sendHtml(res, 409, readerIdsExhaustedPage(user));
+    }
+    ctx.log(`lecteur ${outcome.id} créé par ${session.username} (assistant)`); // jamais la clé
+    sendHtml(res, 200, wizardKeyPage(user, {
+      id: outcome.id, name: outcome.name, station: outcome.station, keyHex: outcome.key.toString('hex'),
+    }));
+  });
 }
 
 function wizardDone(ctx, req, res) {
@@ -1328,29 +1406,90 @@ function wizardDone(ctx, req, res) {
   sendHtml(res, 200, wizardDonePage(pageUser(ctx, session), { site: getSiteName(ctx.db), stations, readers }));
 }
 
+// ---------------------------------------------------------------- mon compte (étape U7)
+//
+// SÉCURITÉ : changer son mot de passe exige le mot de passe ACTUEL (vérifié par argon2, même
+// file bornée ; échec retardé comme la connexion), puis le nouveau deux fois. Les autres
+// sessions du compte sont fermées (et leurs flux du direct) ; la session en cours est gardée.
+// Un compte au mot de passe temporaire (must_change_password) n'a accès qu'à cette page et à la
+// déconnexion (handleWeb).
+
+const ACCOUNT_PATH = '/mon-compte';
+
+function myAccount(ctx, req, res) {
+  const session = currentSession(ctx, req);
+  if (!session) return redirect(res, '/login');
+  sendHtml(res, 200, accountPage(pageUser(ctx, session), { forced: session.mustChange, notice: queryParam(req, 'ok') }));
+}
+
+function changePasswordAction(ctx, req, res) {
+  postForm(ctx, req, res, (session, form) => {
+    const user = pageUser(ctx, session);
+    const current = form.get('current') ?? '';
+    const password = form.get('password') ?? '';
+    const errors = validateNewPassword({ password, confirm: form.get('confirm') });
+    if (current === '') errors.current = 'Saisissez votre mot de passe actuel.';
+    else if (errors.password === undefined && current.normalize('NFC') === password.normalize('NFC')) {
+      errors.password = 'Choisissez un mot de passe différent de l\'actuel.';
+      delete errors.confirm;
+    }
+    const refused = (status, errs) => sendHtml(res, status, accountPage(user, { forced: session.mustChange, errors: errs }));
+    if (Object.keys(errors).length > 0) return refused(400, errors);
+    const stored = passwordHashOf(ctx.db, session.userId);
+    verifyPassword(current, stored ?? DUMMY_HASH, { skip: () => req.socket.destroyed }).then((ok) => {
+      if (!ok || stored === null) {
+        ctx.log(`changement de mot de passe refusé (mot de passe actuel incorrect) : compte ${session.username}`);
+        if (req.socket.destroyed) return null;
+        // Même délai qu'un échec de connexion : cette page ne permet pas d'essayer plus vite.
+        setTimeout(ctx.guard(() => refused(400, { current: 'Ce n\'est pas votre mot de passe actuel.' })), ctx.loginFailureDelayMs);
+        return null;
+      }
+      return hashPassword(password, { skip: () => req.socket.destroyed }).then((hash) => {
+        if (hash === null || req.socket.destroyed) return;
+        const outcome = changePassword(ctx.db, session.userId, hash, session.token);
+        if (outcome === 'inactive') return redirect(res, LOGIN_AFTER_EXPIRY);
+        ctx.direct.closeInvalid(); // flux des autres sessions fermés aussitôt
+        ctx.log(`mot de passe changé : compte ${session.username} (${outcome.sessions} autre(s) session(s) fermée(s))`);
+        redirect(res, `${ACCOUNT_PATH}?ok=mot_de_passe`);
+      });
+    }).catch((err) => {
+      if (err.code === 'ARGON2_BUSY') {
+        ctx.log(`changement de mot de passe refusé : file argon2 pleine (${session.username})`);
+        res.setHeader('Connection', 'close');
+        return refused(503, { current: BUSY_MESSAGE });
+      }
+      ctx.fail(err);
+    });
+  });
+}
+
 // ---------------------------------------------------------------- réglages (étape U7)
-// Aucun rôle (D-010) : tout compte connecté peut renommer le site, ajouter un collègue et
-// désactiver un AUTRE compte (jamais le sien, jamais le dernier compte actif : accounts.js).
-// Mêmes règles que le reste : session obligatoire, tout POST par postForm (Origin + jeton CSRF).
+// Aucun rôle (D-010) : tout compte connecté peut renommer le site, ajouter un collègue,
+// réinitialiser son mot de passe et désactiver un AUTRE compte (jamais le sien, jamais le
+// dernier compte actif : accounts.js). Mêmes règles que le reste : session obligatoire, tout
+// POST par postForm (Origin + jeton CSRF). L'auteur est revérifié actif dans chaque transaction.
 
 /** Page Réglages ; status, site, add : réaffichage d'une saisie refusée. */
-function sendSettings(ctx, res, session, { status = 200, site = null, add = null, notice = null, created = null } = {}) {
+function sendSettings(ctx, res, session, { status = 200, site = null, add = null, notice = null, subject = null } = {}) {
   sendHtml(res, status, settingsPage(pageUser(ctx, session), {
     site: site ?? { name: getSiteName(ctx.db), error: null },
     accounts: listAccounts(ctx.db),
     add: add ?? { username: '', errors: {} },
     notice,
-    created,
+    subject,
+    now: Date.now(),
   }));
 }
 
 function settings(ctx, req, res) {
   const session = currentSession(ctx, req);
   if (!session) return redirect(res, '/login');
-  // ?compte=<id> : compte qui vient d'être créé ; son identifiant est lu en base (format strict).
-  const createdId = queryParam(req, 'ok') === 'compte' ? parseItemId(queryParam(req, 'compte') ?? '') : null;
-  const created = createdId === null ? null : getAccount(ctx.db, createdId)?.username ?? null;
-  sendSettings(ctx, res, session, { notice: queryParam(req, 'ok'), created: created !== null && USERNAME_FORMAT.test(created) ? created : null });
+  // ?compte=<id> : compte qui vient d'être créé ou réinitialisé ; son identifiant est lu en base
+  // (format strict), le texte du message est constant (views.js).
+  const notice = queryParam(req, 'ok');
+  const subjectId = notice === 'compte' || notice === 'reinitialise' ? parseItemId(queryParam(req, 'compte') ?? '') : null;
+  const name = subjectId === null ? null : getAccount(ctx.db, subjectId)?.username ?? null;
+  sendSettings(ctx, res, session, { notice, subject: name !== null && USERNAME_FORMAT.test(name) ? name : null });
 }
 
 function siteAction(ctx, req, res) {
@@ -1364,15 +1503,20 @@ function siteAction(ctx, req, res) {
 }
 
 // « Ajouter un collègue » : mêmes règles que le premier compte et que user-add ; même file argon2.
+// Le mot de passe donné est temporaire (accounts.js, createAccount).
 function addAccountAction(ctx, req, res) {
   postForm(ctx, req, res, (session, form) => {
     const checked = validateNewAccount({ username: form.get('username'), password: form.get('password'), confirm: form.get('confirm') });
     const refused = (errors, status = 400) => sendSettings(ctx, res, session, { status, add: { username: checked.username, errors } });
     if (!checked.ok) return refused(checked.errors);
-    if (getAccountByName(ctx.db, checked.username)) return refused({ username: DUPLICATE_USERNAME });
+    if (usernameTaken(ctx.db, checked.username)) return refused({ username: DUPLICATE_USERNAME });
     hashPassword(form.get('password'), { skip: () => req.socket.destroyed }).then((hash) => {
       if (hash === null || req.socket.destroyed) return;
       const outcome = createAccount(ctx.db, session.userId, checked.username, hash);
+      if (outcome === 'actor_inactive') {
+        ctx.log(`création de compte refusée : l'auteur ${session.username} a été désactivé entre-temps`);
+        return redirect(res, LOGIN_AFTER_EXPIRY);
+      }
       if (outcome === 'duplicate') return refused({ username: DUPLICATE_USERNAME });
       ctx.log(`compte ${checked.username} créé par ${session.username}`); // jamais le mot de passe
       redirect(res, `/reglages?ok=compte&compte=${outcome.id}`);
@@ -1388,24 +1532,37 @@ function addAccountAction(ctx, req, res) {
 }
 
 /** Compte existant sous cet identifiant (casse confondue), pour un message clair avant le hachage. */
-function getAccountByName(db, username) {
+function usernameTaken(db, username) {
   return db.prepare('SELECT 1 FROM users WHERE username = ?').get(username) !== undefined;
+}
+
+/**
+ * Compte désigné par l'adresse et raison d'un refus prévisible (affichage des pages de
+ * confirmation ; la transaction d'écriture revérifie tout). null après avoir répondu 404.
+ */
+function accountTarget(ctx, res, user, session, idText) {
+  const id = parseItemId(idText);
+  const account = id === null ? null : getAccount(ctx.db, id);
+  if (!account) {
+    sendHtml(res, 404, accountNotFoundPage(user));
+    return null;
+  }
+  const activeCount = ctx.db.prepare('SELECT COUNT(*) AS n FROM users WHERE active = 1').get().n;
+  let reason = null;
+  if (account.id === session.userId) reason = 'self';
+  else if (account.active !== 1) reason = 'inactive';
+  else if (activeCount <= 1) reason = 'last';
+  return { account, reason };
 }
 
 function deactivateAccountPage(ctx, req, res, idText) {
   const session = currentSession(ctx, req);
   if (!session) return redirect(res, '/login');
   const user = pageUser(ctx, session);
-  const id = parseItemId(idText);
-  const account = id === null ? null : getAccount(ctx.db, id);
-  if (!account) return sendHtml(res, 404, accountNotFoundPage(user));
-  const activeOthers = ctx.db.prepare('SELECT COUNT(*) AS n FROM users WHERE active = 1').get().n;
-  let reason = null;
-  if (account.id === session.userId) reason = 'self';
-  else if (account.active !== 1) reason = 'inactive';
-  else if (activeOthers <= 1) reason = 'last';
-  if (reason !== null) return sendHtml(res, 200, accountRefusedPage(user, { reason }));
-  sendHtml(res, 200, deactivateAccountView(user, { account }));
+  const target = accountTarget(ctx, res, user, session, idText);
+  if (!target) return;
+  if (target.reason !== null) return sendHtml(res, 200, accountRefusedPage(user, { reason: target.reason, action: 'deactivate' }));
+  sendHtml(res, 200, deactivateAccountView(user, { account: target.account }));
 }
 
 function deactivateAccountAction(ctx, req, res, idText) {
@@ -1414,10 +1571,50 @@ function deactivateAccountAction(ctx, req, res, idText) {
     const id = parseItemId(idText);
     const outcome = id === null ? 'no_user' : deactivateAccount(ctx.db, session.userId, id);
     if (outcome === 'no_user') return sendHtml(res, 404, accountNotFoundPage(user));
-    if (typeof outcome === 'string') return sendHtml(res, 409, accountRefusedPage(user, { reason: outcome }));
+    if (outcome === 'actor_inactive') return redirect(res, LOGIN_AFTER_EXPIRY);
+    if (typeof outcome === 'string') return sendHtml(res, 409, accountRefusedPage(user, { reason: outcome, action: 'deactivate' }));
     ctx.direct.closeInvalid(); // flux du direct du compte désactivé fermés aussitôt
     ctx.log(`compte ${outcome.username} désactivé par ${session.username} (${outcome.sessions} session(s) fermée(s))`);
     redirect(res, '/reglages?ok=desactive');
+  });
+}
+
+function resetPasswordPage(ctx, req, res, idText) {
+  const session = currentSession(ctx, req);
+  if (!session) return redirect(res, '/login');
+  const user = pageUser(ctx, session);
+  const target = accountTarget(ctx, res, user, session, idText);
+  if (!target) return;
+  // « last » ne concerne pas la réinitialisation (le compte reste actif).
+  if (target.reason === 'self' || target.reason === 'inactive') return sendHtml(res, 200, accountRefusedPage(user, { reason: target.reason, action: 'reset' }));
+  sendHtml(res, 200, resetPasswordView(user, { account: target.account, errors: {} }));
+}
+
+// Réinitialisation par un collègue : nouveau mot de passe temporaire, sessions fermées (accounts.js).
+function resetPasswordAction(ctx, req, res, idText) {
+  postForm(ctx, req, res, (session, form) => {
+    const user = pageUser(ctx, session);
+    const id = parseItemId(idText);
+    const account = id === null ? null : getAccount(ctx.db, id);
+    if (!account) return sendHtml(res, 404, accountNotFoundPage(user));
+    const errors = validateNewPassword({ password: form.get('password'), confirm: form.get('confirm') });
+    if (Object.keys(errors).length > 0) return sendHtml(res, 400, resetPasswordView(user, { account, errors }));
+    hashPassword(form.get('password'), { skip: () => req.socket.destroyed }).then((hash) => {
+      if (hash === null || req.socket.destroyed) return;
+      const outcome = resetPassword(ctx.db, session.userId, account.id, hash);
+      if (outcome === 'actor_inactive') return redirect(res, LOGIN_AFTER_EXPIRY);
+      if (outcome === 'no_user') return sendHtml(res, 404, accountNotFoundPage(user));
+      if (typeof outcome === 'string') return sendHtml(res, 409, accountRefusedPage(user, { reason: outcome, action: 'reset' }));
+      ctx.direct.closeInvalid(); // le compte réinitialisé est déconnecté partout
+      ctx.log(`mot de passe du compte ${outcome.username} réinitialisé par ${session.username}`); // jamais le mot de passe
+      redirect(res, `/reglages?ok=reinitialise&compte=${account.id}`);
+    }).catch((err) => {
+      if (err.code === 'ARGON2_BUSY') {
+        res.setHeader('Connection', 'close');
+        return sendHtml(res, 503, resetPasswordView(user, { account, errors: { password: BUSY_MESSAGE } }));
+      }
+      ctx.fail(err);
+    });
   });
 }
 
@@ -1479,7 +1676,8 @@ function login(ctx, req, res) {
         deleteSession(ctx.db, cookies.get(SESSION_COOKIE));
         const token = createSession(ctx.db, user.id);
         ctx.log(`connexion réussie : compte ${user.username} depuis ${remote}`);
-        return redirect(res, '/', [sessionCookie(token), clearCookie(LOGIN_CSRF_COOKIE)]);
+        // Compte de l'assistant revenu avant la fin de l'installation : reprise à l'étape en cours.
+        return redirect(res, afterLogin(ctx.db, user.id), [sessionCookie(token), clearCookie(LOGIN_CSRF_COOKIE)]);
       }
       // Ni l'identifiant saisi (donnée de l'attaquant, voire mot de passe tapé dans le mauvais
       // champ) ni la cause (compte inconnu, désactivé, mauvais mot de passe) ne sont journalisés.

@@ -60,7 +60,7 @@ test('migration 005 : base en version 4 avec des données → version 5, donnée
     const db = openDb(path);
     try {
       // openDb applique aussi la migration 006 (index scans_by_uid élargi, étape U0).
-      assert.equal(db.prepare('PRAGMA user_version').get().user_version, 8);
+      assert.equal(db.prepare('PRAGMA user_version').get().user_version, 9);
       // readers : colonnes d'avant la migration 007 (D-019), qui ajoute readers.name.
       assert.equal(JSON.stringify(['stations', 'readers', 'items', 'scans', 'location_corrections', 'audit_log']
         .map((t) => db.prepare(`SELECT ${t === 'readers' ? 'id, station_id, aead_key, active, created_at' : '*'} FROM ${t} ORDER BY rowid`).all())), before);
@@ -97,7 +97,7 @@ test('migration 005 : base en version 4 avec des données → version 5, donnée
       db.close();
     }
     const again = openDb(path); // aucune migration rejouée
-    assert.equal(again.prepare('PRAGMA user_version').get().user_version, 8);
+    assert.equal(again.prepare('PRAGMA user_version').get().user_version, 9);
     again.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

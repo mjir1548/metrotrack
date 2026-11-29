@@ -86,8 +86,10 @@ function reference(db, itemId) {
 }
 
 // readers : colonnes de la version 6, explicites. La migration 007 (D-019) ajoute readers.name
-// (test/migration-007.test.js) ; les données existantes, elles, ne doivent pas changer.
-const columnsOf = (t) => (t === 'readers' ? 'id, station_id, aead_key, active, created_at' : '*');
+// (test/migration-007.test.js) et la migration 009 users.must_change_password ; les données
+// existantes, elles, ne doivent pas changer.
+const COLUMNS_V6 = { readers: 'id, station_id, aead_key, active, created_at', users: 'id, username, password_hash, active, created_at' };
+const columnsOf = (t) => COLUMNS_V6[t] ?? '*';
 const dumpTables = (db) => JSON.stringify(TABLES.map((t) => db.prepare(`SELECT ${columnsOf(t)} FROM ${t} ORDER BY rowid`).all()));
 const dumpView = (db) => JSON.stringify(db.prepare('SELECT * FROM item_locations ORDER BY item_id').all());
 const indexesOnScans = (db) => db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'scans' AND sql IS NOT NULL ORDER BY name").all()
@@ -105,7 +107,7 @@ test('migration 006 : base en version 5 avec des données → version 6, donnée
 
     const db = openDb(path);
     try {
-      assert.equal(db.prepare('PRAGMA user_version').get().user_version, 8);
+      assert.equal(db.prepare('PRAGMA user_version').get().user_version, 9);
       assert.equal(dumpTables(db), tablesBefore, 'aucune donnée modifiée');
       assert.equal(dumpView(db), viewBefore, 'vue item_locations identique');
       assert.deepEqual(indexesOnScans(db), [
@@ -148,7 +150,7 @@ test('migration 006 : base en version 5 avec des données → version 6, donnée
       db.close();
     }
     const again = openDb(path); // aucune migration rejouée
-    assert.equal(again.prepare('PRAGMA user_version').get().user_version, 8);
+    assert.equal(again.prepare('PRAGMA user_version').get().user_version, 9);
     assert.equal(indexesOnScans(again).length, 2);
     again.close();
   } finally {

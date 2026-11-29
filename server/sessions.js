@@ -46,16 +46,23 @@ export function createSession(db, userId, now = Date.now()) {
 /**
  * Session valide associée au jeton, ou null (jeton absent ou malformé, session inconnue,
  * expirée, ou compte désactivé).
- * @returns {{token: string, userId: number, username: string}|null}
+ * @returns {{token: string, userId: number, username: string, mustChange: boolean}|null}
+ *   mustChange : mot de passe temporaire à changer (migration 009) ; seule la page « Mon compte »
+ *   est alors accessible (server/web.js).
  */
 export function findSession(db, token, now = Date.now()) {
   if (!isTokenFormat(token)) return null;
   const row = db.prepare(
-    `SELECT u.id AS user_id, u.username
+    `SELECT u.id AS user_id, u.username, u.must_change_password
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`
   ).get(tokenHash(token), new Date(now).toISOString());
-  return row ? { token, userId: row.user_id, username: row.username } : null;
+  return row ? { token, userId: row.user_id, username: row.username, mustChange: row.must_change_password === 1 } : null;
+}
+
+/** Empreinte stockée d'un jeton (pour « fermer mes autres sessions », server/accounts.js). */
+export function sessionTokenHash(token) {
+  return tokenHash(token);
 }
 
 /** Supprime la session (déconnexion, ou remplacement à la connexion). Sans effet si inconnue. */

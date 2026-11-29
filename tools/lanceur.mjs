@@ -9,6 +9,8 @@
 //   --arreter      : arrête le serveur lancé par ce lanceur (PID noté dans lanceur.pid).
 // Le serveur continue de tourner en arrière-plan après la fin du lanceur ; son journal est
 // écrit dans lanceur.log, à côté de la configuration.
+// Les fonctions exportées servent aussi au lanceur de l'application installée
+// (tools/lanceur-app.mjs, étape U8), qui démarre le serveur en mode « app ».
 //
 // Sécurité :
 // - la fenêtre Edge ne fait confiance qu'au certificat de CE serveur, désigné par l'empreinte
@@ -23,8 +25,9 @@
 //   directement sur /bienvenue?code=…, pour que l'installateur n'ait rien à taper. Le code n'est
 //   accepté que s'il a exactement la forme attendue, et n'est jamais affiché ni journalisé ici ;
 // - --arreter ne tue un processus qu'après avoir vérifié qu'il s'agit bien de node exécutant
-//   le server/main.js de CE projet, et qu'il écoute sur le port de CETTE configuration (un PID
-//   peut avoir été réattribué à un autre programme, ou désigner le serveur d'une autre config).
+//   le server/main.js de CE projet (node.exe, ou sa copie signée renommée MetroTrack.exe), et
+//   qu'il écoute sur le port de CETTE configuration (un PID peut avoir été réattribué à un autre
+//   programme, ou désigner le serveur d'une autre config).
 
 import { readFileSync, writeFileSync, renameSync, existsSync, rmSync, openSync, closeSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -179,8 +182,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /**
  * Démarre le serveur s'il ne répond pas déjà. Renvoie { started: boolean, pid?: number }.
  * Le serveur est détaché (il survit au lanceur), sans fenêtre, journal dans lanceur.log.
+ * command : 'serve' (configuration désignée par METROTRACK_CONFIG) ou 'app' (application
+ * installée : dossier de données désigné par METROTRACK_DATA, celui de la configuration).
  */
-export async function ensureServer(config, { timeoutMs = START_TIMEOUT_MS } = {}) {
+export async function ensureServer(config, { timeoutMs = START_TIMEOUT_MS, command = 'serve' } = {}) {
+  if (command !== 'serve' && command !== 'app') throw new Error(`commande de serveur inconnue : ${command}`);
   const status = await serverStatus(config);
   if (status === 'notre-serveur') return { started: false };
   if (status === 'autre') {
@@ -190,9 +196,11 @@ export async function ensureServer(config, { timeoutMs = START_TIMEOUT_MS } = {}
   const log = openSync(config.logPath, 'a');
   let child;
   try {
-    child = spawn(process.execPath, [SERVER_MAIN, 'serve'], {
+    child = spawn(process.execPath, [SERVER_MAIN, command], {
       cwd: PROJECT_ROOT,
-      env: { ...process.env, METROTRACK_CONFIG: config.configPath },
+      env: command === 'serve'
+        ? { ...process.env, METROTRACK_CONFIG: config.configPath }
+        : { ...process.env, METROTRACK_DATA: config.configDir },
       detached: true,
       windowsHide: true,
       stdio: ['ignore', log, log],
@@ -264,15 +272,17 @@ export function listeningPids(port) {
 }
 
 /**
- * La ligne de commande désigne-t-elle le server/main.js de CE projet lancé par node ?
- * (fonction pure ; comparaison insensible à la casse et aux séparateurs, comme Windows)
+ * La ligne de commande désigne-t-elle le server/main.js de CE projet lancé par node (ou par
+ * MetroTrack.exe, la copie renommée de node.exe de l'application installée, ou MetroTrack-sea.exe,
+ * l'exécutable unique préparé par construire.mjs --sea), avec la commande
+ * « serve » ou « app » ? (fonction pure ; insensible à la casse et aux séparateurs, comme Windows)
  */
 export function isOurServer(processInfo) {
   if (!processInfo || typeof processInfo.CommandLine !== 'string') return false;
-  if (!/^node(\.exe)?$/i.test(processInfo.Name ?? '')) return false;
+  if (!/^(node|metrotrack(-sea)?)(\.exe)?$/i.test(processInfo.Name ?? '')) return false;
   const norm = (s) => s.replaceAll('\\', '/').toLowerCase();
   const cmd = norm(processInfo.CommandLine);
-  return cmd.includes(norm(SERVER_MAIN)) && /\sserve(\s|$)/.test(cmd);
+  return cmd.includes(norm(SERVER_MAIN)) && /\s(serve|app)(\s|$)/.test(cmd);
 }
 
 /** Nom et ligne de commande du processus `pid` (Windows), ou null s'il n'existe pas. */
@@ -301,8 +311,13 @@ export function stopServer(config) {
     return { stopped: false, message: `lanceur.pid illisible : rien n'a été arrêté` };
   }
   const pid = Number(text);
-  const info = processInfo(pid);
+  // Les requêtes WMI (processInfo, listeningPids) peuvent échouer ponctuellement sur une machine
+  // chargée : elles sont retentées avant de conclure. Le doute n'autorise jamais un arrêt.
+  const info = retry(() => processInfo(pid), (i) => i !== null || !pidExists(pid));
   if (!info) {
+    if (pidExists(pid)) {
+      return { stopped: false, message: `le PID ${pid} n'a pas pu être vérifié : rien n'a été arrêté (réessayez)` };
+    }
     rmSync(config.pidPath, { force: true });
     return { stopped: false, message: `le serveur (PID ${pid}) n'est plus en cours d'exécution` };
   }
@@ -310,7 +325,7 @@ export function stopServer(config) {
     return { stopped: false, message: `le PID ${pid} n'est pas le serveur MetroTrack : rien n'a été arrêté` };
   }
   // Un serveur MetroTrack de ce projet, mais est-ce celui de CETTE configuration ?
-  if (!listeningPids(config.port).includes(pid)) {
+  if (!retry(() => listeningPids(config.port).includes(pid), Boolean)) {
     return { stopped: false, message: `le PID ${pid} n'écoute pas sur le port ${config.port} de cette configuration : rien n'a été arrêté` };
   }
   // Sous Windows, c'est un arrêt immédiat (TerminateProcess). SQLite en mode WAL garantit que
@@ -318,6 +333,34 @@ export function stopServer(config) {
   process.kill(pid);
   rmSync(config.pidPath, { force: true });
   return { stopped: true, message: `serveur MetroTrack arrêté (PID ${pid})` };
+}
+
+// Trois essais de `fn` (500 ms d'écart) jusqu'à ce que accept(résultat) soit vrai ; une exception
+// compte comme un échec. Renvoie le dernier résultat (null après trois exceptions).
+function retry(fn, accept) {
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  let result = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) Atomics.wait(pause, 0, 0, 500);
+    try {
+      result = fn();
+    } catch {
+      result = null;
+      continue;
+    }
+    if (accept(result)) return result;
+  }
+  return result;
+}
+
+// Le processus existe-t-il ? (signal 0 : simple test, rien n'est envoyé ; EPERM = il existe)
+function pidExists(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === 'EPERM';
+  }
 }
 
 /** Ouvre la fenêtre Edge, détachée du lanceur. Renvoie le processus créé. */
@@ -334,7 +377,7 @@ function profileDir(env = process.env) {
 
 // Boîte de dialogue Windows. Le texte passe par une variable d'environnement : aucun échappement
 // à faire dans la commande PowerShell, aucune injection possible.
-function showMessage(message) {
+export function showMessage(message) {
   try {
     execFileSync('powershell.exe', [
       '-NoProfile', '-NonInteractive', '-Command',
@@ -343,6 +386,23 @@ function showMessage(message) {
   } catch {
     // La console reste la seule sortie.
   }
+}
+
+/**
+ * Ouvre la fenêtre Edge sur le serveur de la configuration (sur l'assistant, avec son code, s'il
+ * y en a un). notify(message) : message pour l'utilisateur si Edge est introuvable.
+ */
+export function openWindow(config, profile, notify) {
+  const url = `https://localhost:${config.port}/`;
+  const edge = findEdge();
+  if (!edge) {
+    notify(`Microsoft Edge est introuvable. Ouvrez cette adresse dans un navigateur : ${url}`);
+    return;
+  }
+  const code = readSetupCode(config);
+  const args = edgeArguments({ port: config.port, spki: spkiFingerprint(config.cert), profileDir: profile, path: launchPath(code) });
+  openEdge(edge, args);
+  console.log(`fenêtre ouverte : ${url}${code === null ? '' : ' (installation)'}`); // jamais le code
 }
 
 async function main() {
@@ -376,16 +436,7 @@ async function main() {
     const { started, pid } = await ensureServer(config);
     console.log(started ? `serveur démarré (PID ${pid}), journal : ${config.logPath}` : 'serveur déjà en cours d\'exécution');
 
-    const url = `https://localhost:${config.port}/`;
-    const edge = findEdge();
-    if (!edge) {
-      notify(`Microsoft Edge est introuvable. Ouvrez cette adresse dans un navigateur : ${url}`);
-      return;
-    }
-    const code = readSetupCode(config);
-    const args = edgeArguments({ port: config.port, spki: spkiFingerprint(config.cert), profileDir: profileDir(), path: launchPath(code) });
-    openEdge(edge, args);
-    console.log(`fenêtre ouverte : ${url}${code === null ? '' : ' (installation)'}`); // jamais le code
+    openWindow(config, profileDir(), notify);
 
   } catch (err) {
     console.error(`erreur : ${err.message}`);

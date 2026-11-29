@@ -114,6 +114,14 @@ test('isOurServer : seul node exécutant le server/main.js de ce projet avec « 
   assert.equal(isOurServer({ Name: 'node.exe', CommandLine: `node ${SERVER_MAIN} dev-seed` }), false);
   assert.equal(isOurServer({ Name: 'node.exe', CommandLine: null }), false);
   assert.equal(isOurServer(null), false);
+  // Application installée (U8) : copie renommée MetroTrack.exe, commande « app ».
+  const app = `"C:\\Users\\u\\AppData\\Local\\Programs\\MetroTrack\\MetroTrack.exe" ${SERVER_MAIN} app`;
+  assert.equal(isOurServer({ Name: 'MetroTrack.exe', CommandLine: app }), true);
+  assert.equal(isOurServer({ Name: 'node.exe', CommandLine: app }), true);
+  assert.equal(isOurServer({ Name: 'MetroTrack-sea.exe', CommandLine: app }), true);
+  assert.equal(isOurServer({ Name: 'MetroTrackX.exe', CommandLine: app }), false);
+  assert.equal(isOurServer({ Name: 'MetroTrack.exe', CommandLine: `${app}x` }), false);
+  assert.equal(isOurServer({ Name: 'MetroTrack.exe', CommandLine: app.replace(' app', ' user-add') }), false);
 });
 
 test('détection : absent, notre serveur, autre programme TLS, programme non TLS', { skip: !hasSh && 'sh/openssl absents' }, async () => {

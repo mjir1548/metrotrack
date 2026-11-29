@@ -1,11 +1,15 @@
 // Point d'entrée en ligne de commande.
 //   node server/main.js serve     démarre le serveur HTTPS (TLS obligatoire)
+//   node server/main.js app       mode application installée (U8) : prépare le dossier de données
+//                                 (%LOCALAPPDATA%\MetroTrack ou METROTRACK_DATA : config, certificats),
+//                                 démarre le serveur et fait une sauvegarde quotidienne de la base
 //   node server/main.js dev-seed  crée des données de démonstration (base vide uniquement)
 //   node server/main.js user-add <identifiant>
 //                                 crée un compte ; le mot de passe est lu au terminal, sans écho
 //                                 (jamais en argument : il resterait dans l'historique du shell
 //                                 et serait visible dans la liste des processus)
-// Configuration : config.json à la racine du projet, ou chemin donné par METROTRACK_CONFIG.
+// Configuration : config.json à la racine du projet, ou chemin donné par METROTRACK_CONFIG
+// (commande app : config.json du dossier de données, voir server/application.js).
 
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -15,11 +19,11 @@ import { createFrameServer } from './http.js';
 import { hashPassword, passwordPolicyError, MAX_PASSWORD_BYTES, USERNAME_FORMAT } from './password.js';
 import { hasUsers } from './accounts.js';
 import { newSetupCode, SETUP_CODE_FILE } from './installation.js';
+import { dataDirectory, prepareDataDir, preferredPortsFromEnv, startBackups, BACKUP_DIR } from './application.js';
 
 const PROJECT_ROOT = resolve(import.meta.dirname, '..');
 
-function loadConfig() {
-  const configPath = resolve(process.env.METROTRACK_CONFIG ?? join(PROJECT_ROOT, 'config.json'));
+function loadConfig(configPath = resolve(process.env.METROTRACK_CONFIG ?? join(PROJECT_ROOT, 'config.json'))) {
   let config;
   try {
     config = JSON.parse(readFileSync(configPath, 'utf8'));
@@ -55,7 +59,21 @@ function loadTls(config) {
 }
 
 function serve() {
-  const config = loadConfig();
+  startServer(loadConfig());
+}
+
+// Mode application (U8) : dossier de données préparé au besoin, puis le même serveur que « serve »,
+// avec en plus la sauvegarde quotidienne de la base dans <données>/sauvegardes.
+async function app() {
+  const dir = dataDirectory();
+  const configPath = await prepareDataDir(dir, { preferredPorts: preferredPortsFromEnv() });
+  // Sauvegardes seulement une fois l'écoute obtenue : un second lancement qui trouve le port
+  // occupé s'arrête sans rien toucher.
+  startServer(loadConfig(configPath), { onListening: (db) => startBackups(db, join(dir, BACKUP_DIR)) });
+}
+
+// Démarre le serveur HTTPS de la configuration donnée. onListening(db) : appelé dès l'écoute.
+function startServer(config, { onListening = () => {} } = {}) {
   const { host, port } = config;
   if (typeof host !== 'string' || host === '') throw new Error('config : host manquant');
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('config : port invalide');
@@ -97,6 +115,7 @@ function serve() {
   server.listen(port, host, () => {
     listening = true;
     console.log(`MetroTrack : écoute sur https://${host}:${port} (base ${config.dbPath})`);
+    onListening(db);
   });
 
   const stop = () => {
@@ -287,10 +306,10 @@ function readFirstLine() {
   });
 }
 
-const commands = { serve, 'dev-seed': devSeed, 'user-add': userAdd };
+const commands = { serve, app, 'dev-seed': devSeed, 'user-add': userAdd };
 const command = Object.hasOwn(commands, process.argv[2]) ? commands[process.argv[2]] : null;
 if (!command) {
-  console.error('usage : node server/main.js <serve|dev-seed|user-add <identifiant>>');
+  console.error('usage : node server/main.js <serve|app|dev-seed|user-add <identifiant>>');
   process.exit(2);
 }
 try {

@@ -823,3 +823,18 @@ Prérequis : Node 26.13+, OpenSSL en ligne de commande, et `sh` (Git Bash sous W
   - 750 tests, parcours complet vérifié depuis le lanceur sur une base vide.
 - Orchestrateur : 750/750. Compléments consignés dans D-026.
 - **U7 (finitions) commitée et poussée** (voir git log). Démo relancée.
+
+### 2026-11-29 — Étape U8 lancée : empaquetage Windows
+- Demande de l'humain : « Préparer le .exe » → D-027 (option A validée ; détails proposés par l'orchestrateur).
+  - `dist/MetroTrack/` portable, avec `MetroTrack.exe` = copie renommée du node.exe signé, qui passe Smart App Control.
+  - Installation sans droits d'administrateur dans `%LOCALAPPDATA%`, raccourcis, démarrage à l'ouverture de session.
+  - Certificats générés en JavaScript pur (sans OpenSSL), sauvegardes quotidiennes.
+  - Variante d'exécutable unique préparée pour une signature future (U9).
+- Agent `dev` lancé.
+- `dev` (U8) : paquet construit, 772 tests.
+  - `server/certificats.js` (CA et certificat serveur en JavaScript pur, contrainte de nom), `server/application.js` (mode application, sauvegardes), `tools/lanceur-app.mjs`, `tools/construire.mjs` (`--zip`, `--sea`), `tools/installer.mjs`.
+  - `MetroTrack.exe` est bien signé (OpenJS Foundation) et **n'est pas bloqué par Smart App Control**, même extrait d'un zip téléchargé.
+  - Essai réel complet dans des dossiers temporaires : installation, raccourcis, serveur sous `MetroTrack.exe`, fenêtre sur l'assistant, désinstallation qui garde les données.
+  - Limite découverte : le raccourci « Installer MetroTrack » est refusé par Smart App Control si le zip porte la marque du web. Le LISEZMOI dit de débloquer le zip, et le secours par glisser-déposer fonctionne.
+- Orchestrateur : 772/772, signature de `dist/MetroTrack/MetroTrack.exe` vérifiée (« Valid »).
+- **U8 commitée et poussée** (voir git log ; `dist/` n'est pas versionné).

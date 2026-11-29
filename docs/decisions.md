@@ -452,3 +452,30 @@ Les décisions qui touchent au contrat boîtier ↔ serveur doivent aussi être 
   - audits `user.password_change` et `user.password_reset`, sans secret.
 - **Atomicité** : créer, réinitialiser ou désactiver un compte revérifie dans la transaction que l'auteur est toujours actif.
 - **Reporté à l'audit complet (D-022)** : demander à nouveau son mot de passe à l'auteur pour les actions sur les comptes (revue U7, I3). Limite : le code d'installation reste lisible dans le journal du serveur après usage, mais il ne sert plus à rien.
+
+## D-027 — Empaquetage Windows (étape U8)
+
+- **Date** : 2026-11-29 · **Statut** : Validée pour l'option A (« Préparer le .exe », recommandation de `docs/ux/exe.md`) ; détails proposés par l'orchestrateur.
+- **Décision** :
+  - `node tools/construire.mjs` fabrique `dist/MetroTrack/`, un dossier portable autonome :
+    - `MetroTrack.exe` est une **copie du node.exe officiel signé, renommée** (le renommage ne casse pas la signature, donc Smart App Control le laisse passer) ;
+    - le dossier contient aussi le code de l'application, les pages, les polices et l'icône ;
+  - `MetroTrack.exe installer.mjs` installe pour l'utilisateur courant, **sans droits d'administrateur** :
+    - copie du dossier dans `%LOCALAPPDATA%\Programs\MetroTrack` ;
+    - données dans `%LOCALAPPDATA%\MetroTrack` (base, certificats, journal, sauvegardes) ;
+    - raccourcis Bureau et menu Démarrer, avec l'icône MetroTrack ;
+    - démarrage du serveur à l'ouverture de session (dossier Démarrage) ;
+    - désinstallation qui garde les données, sauf demande explicite ;
+  - au premier lancement, le certificat TLS et une autorité limitée à `localhost` (contrainte de nom) sont **générés en JavaScript pur** (ECDSA P-256, encodage DER écrit à la main), sans OpenSSL. La fenêtre Edge fait confiance à l'empreinte du serveur, comme le lanceur actuel ;
+  - sauvegarde quotidienne de la base (`VACUUM INTO`, 14 copies gardées) ;
+  - variante préparée pour plus tard : un vrai exécutable unique (`--build-sea`), à signer avant distribution ; il ne peut pas être testé ici à cause de Smart App Control.
+- **Hors périmètre de U8** : l'accès depuis d'autres PC (règle de pare-feu, droits d'administrateur) et la signature (U9).
+
+### Compléments D-027 (mise en œuvre U8, 2026-11-29 ; choix du développeur, à valider)
+- **Raccourci « Installer MetroTrack »** : un `.lnk` porte un chemin absolu. Celui du paquet vise une cible neutre inexistante (`C:\MetroTrack\MetroTrack.exe`) et son champ « chemin relatif » est réécrit en `.\MetroTrack.exe` ; l'Explorateur retrouve alors l'exécutable à côté du raccourci et prend ce dossier comme dossier de travail (vérifié sur Windows 11, dossier déplacé). Aucun chemin ni nom de la machine de construction n'est embarqué. Alternatives écartées : `.bat`/`.ps1` (bloqués), `cmd /c` avec dossier de travail vide (le dossier de travail devient System32), drag-and-drop seul (gardé en secours).
+- **Smart App Control** refuse un `.lnk` portant la marque du web : le `LISEZMOI.txt` demande de « Débloquer » le `.zip` avant extraction. `MetroTrack.exe` (signé) passe, même marqué.
+- **Démarrage de session** : raccourci dans le dossier Démarrage de l'utilisateur (pas de tâche planifiée ni de registre).
+- **Désinstallation** : raccourci « Désinstaller MetroTrack » du menu Démarrer (garde les données). Un raccourci n'est retiré que s'il pointe vers le `MetroTrack.exe` installé. Lancée depuis le programme lui-même, la suppression du dossier est différée (un `cmd.exe` détaché réessaie pendant ~12 s ; PowerShell ne s'exécute pas sans console). `--tout` supprime aussi les données, après confirmation.
+- **Port** : 8443 s'il est libre au premier lancement, sinon 8444 à 8449, sinon un port libre attribué par le système ; écrit une fois pour toutes dans `config.json`.
+- **Certificats** : CA 10 ans, certificat serveur 825 jours, renouvelé par la même CA 30 jours avant l'expiration (au lancement). La CA n'est ajoutée à aucun magasin.
+- **Exécutable unique (`--sea`)** : un point d'entrée `tools/sea-entree.mjs` joue lanceur ou serveur selon les arguments. Non exécuté (Smart App Control) : son fonctionnement réel (système de fichiers virtuel, migrations) reste à vérifier en U9.

@@ -1,0 +1,56 @@
+MetroTrack - inventaire de matériel
+====================================
+
+INSTALLER
+---------
+1. Si vous avez reçu un fichier .zip (par Internet ou par courriel) :
+   a. clic droit sur le fichier .zip > Propriétés > cochez « Débloquer » en bas > OK ;
+      (sans cela, Windows refuse d'ouvrir le raccourci « Installer MetroTrack ») ;
+   b. clic droit sur le fichier .zip > « Extraire tout... ».
+   Ne lancez rien depuis l'intérieur du .zip.
+2. Dans le dossier MetroTrack extrait, double-cliquez sur « Installer MetroTrack ».
+3. C'est tout : MetroTrack s'ouvre et vous guide pour créer votre compte.
+
+Aucun droit d'administrateur n'est nécessaire. MetroTrack est installé pour vous seul :
+  - un raccourci « MetroTrack » sur le Bureau et dans le menu Démarrer ;
+  - le serveur démarre tout seul à l'ouverture de votre session, pour que les lecteurs
+    puissent enregistrer les passages même quand la fenêtre est fermée.
+
+Si le double-clic sur « Installer MetroTrack » ne fonctionne pas : ouvrez le dossier
+app\tools, puis faites glisser le fichier installer.mjs sur MetroTrack.exe (dans le
+dossier MetroTrack, deux niveaux au-dessus).
+
+Une fois installé, vous pouvez supprimer le dossier extrait et le fichier .zip.
+
+
+UTILISER
+--------
+Double-cliquez sur « MetroTrack » (Bureau ou menu Démarrer). Une fenêtre s'ouvre.
+Fermer la fenêtre n'arrête pas le serveur : les lecteurs continuent d'être entendus.
+
+
+VOS DONNÉES
+-----------
+Tout reste sur ce PC, dans le dossier :
+    %LOCALAPPDATA%\MetroTrack
+(collez ce chemin dans la barre d'adresse de l'Explorateur pour l'ouvrir).
+Une copie de sauvegarde de la base est faite chaque jour dans le sous-dossier
+« sauvegardes » ; les 14 dernières sont gardées. Pensez à copier ce dossier
+régulièrement sur un autre support.
+
+MetroTrack n'utilise pas Internet : aucune donnée ne quitte ce PC.
+
+
+DÉSINSTALLER
+------------
+Menu Démarrer > « Désinstaller MetroTrack ».
+Vos données sont gardées. Pour les supprimer aussi, supprimez ensuite le dossier
+%LOCALAPPDATA%\MetroTrack (fenêtre MetroTrack fermée).
+
+
+BON À SAVOIR
+------------
+- MetroTrack.exe est le programme Node.js officiel, signé par la fondation OpenJS,
+  simplement renommé. Il fait tourner l'application contenue dans le dossier « app ».
+- Pour l'instant, MetroTrack ne s'utilise que depuis ce PC (pas depuis un autre poste
+  du réseau).

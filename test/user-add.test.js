@@ -90,5 +90,5 @@ test('arguments : identifiant manquant ou en trop → erreur ; commande inconnue
   assert.ok(!users().some((u) => u.username === 'carol'));
   const unknown = spawnSync(process.execPath, [join(ROOT, 'server', 'main.js'), 'inconnue'], { encoding: 'utf8' });
   assert.equal(unknown.status, 2);
-  assert.match(unknown.stderr, /usage : node server\/main.js <serve\|dev-seed\|user-add <identifiant>>/);
+  assert.match(unknown.stderr, /usage : node server\/main.js <serve\|app\|dev-seed\|user-add <identifiant>>/);
 });

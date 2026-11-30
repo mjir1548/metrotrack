@@ -143,7 +143,11 @@ test('parcours : puce inconnue → fiche créée, localisée tout de suite ; puc
   }]);
   const item = await page(`/items/${id}?ok=cree_puce`);
   assert.ok(item.body.includes('Fiche créée par ')); // étape U3 : bas de la frise
-  assert.ok(item.body.includes(`<span class="etiquette">Numéro de puce</span><span class="numero-puce-droite"><span class="uid">${grouped(uid)}</span>`));
+  // Numéro de puce : seulement dans « Détails techniques », replié.
+  assert.ok(item.body.includes(`<details class="details-techniques">
+<summary>Détails techniques</summary>
+<dl>
+<div><dt>Numéro de puce</dt><dd><span class="uid">${grouped(uid)}</span></dd></div>`));
   assert.equal(chipRow((await page('/chips')).body, uid), null);
 });
 
@@ -172,7 +176,9 @@ test('parcours : remplacement de la puce d\'une fiche localisée ; la fiche suit
   }]);
   assert.deepEqual(location(1), { station_id: 2, source: 'scan', reader_id: 2 });
   const item = await page('/items/1');
-  assert.ok(item.body.includes(`Puce remplacée : <span class="uid">${grouped(NEW)}</span> (remplace <span class="uid">${grouped(OLD)}</span>)`));
+  // Modifications de la fiche : « Puce remplacée », sans numéro (il reste dans le journal).
+  assert.ok(item.body.includes('<p class="modification-quoi">Puce remplacée</p>'));
+  assert.ok(!item.body.includes(`<span class="uid">${grouped(OLD)}</span>`));
 
   const list = (await page('/chips')).body;
   assert.equal(chipRow(list, NEW), null);
@@ -220,9 +226,9 @@ test('noms de fiche et de poste hostiles, saisie hostile en erreur : échappés 
     assert.doesNotMatch(r.body, /<img|onerror=alert\(1\)>/, `${r.method} ${r.path}`);
     assert.ok(r.body.includes('&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp;amp;'), `${r.method} ${r.path}`);
   }
-  // Formulaire en erreur : saisie conservée (échappée) et UID toujours affiché, en lecture seule.
+  // Formulaire en erreur : saisie conservée (échappée) ; le numéro de puce n'est pas affiché.
   const failed = pages[5].body;
-  assert.ok(failed.includes(`<span class="uid">${grouped(uid)}</span>`));
+  assert.ok(!failed.includes(grouped(uid)));
   assert.ok(failed.includes(`action="/chips/${uid}/new"`));
   assert.ok(failed.includes('note &lt;img'));
   assert.ok(failed.includes('value="k&lt;img'));

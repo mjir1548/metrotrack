@@ -76,9 +76,9 @@ test('« Ajouter des lignes » ajoute exactement trois lignes, comme l\'annonce 
 // Règle réelle (inventory.js, uidFragment) : au moins 4 caractères dont un chiffre, ou un numéro
 // complet. Un fragment fait uniquement de lettres (« BEEF ») ne cherche pas dans les puces :
 // l'aide (inventaire et recherche d'association) le dit.
-test('aide « au moins 4 caractères du numéro de puce, dont un chiffre (ou le numéro complet) » : conforme à la règle', () => {
-  assert.ok(String(AIDE.inventaire).includes('au moins 4 caractères du numéro de puce, dont un chiffre (ou le numéro complet)'));
-  assert.ok(String(AIDE.associerRecherche).includes('dont un chiffre (ou le numéro complet)'));
+test('aide « numéro de puce : au moins 4 caractères, dont un chiffre (ou le numéro complet) » : conforme à la règle', () => {
+  assert.ok(String(AIDE.inventaire).includes('au moins 4 caractères, dont un chiffre (ou le numéro complet)'));
+  assert.ok(String(AIDE.associerRecherche).includes('dont un chiffre, ou le numéro complet'));
   for (const fragment of ['BEEF', 'DEAD', 'ABCDEF']) assert.equal(uidFragment(fragment), null, fragment);
   assert.equal(uidFragment('BEE0'), 'BEE0');
   assert.equal(uidFragment('DEADBEEF'), 'DEADBEEF');

@@ -27,27 +27,9 @@ ${contenu}
 
 // ---------------------------------------------------------------- inventaire et fiches
 
-const inventaire = encadre(html`<p>La liste montre tous les objets suivis, par ordre alphabétique : leur nom (un clic ouvre la fiche), leur emplacement et depuis quand ils y sont.</p>
-<p>L'emplacement n'est jamais saisi : il vient du dernier événement connu.</p>
-<ul>
-<li>Un scan : l'objet est passé devant le lecteur d'un poste.</li>
-<li>Une correction à la main, depuis la fiche de l'objet.</li>
-<li>Le plus récent des deux l'emporte. Après une correction, le scan suivant reprend la main.</li>
-</ul>
-<p>Ce que peut indiquer la colonne «&nbsp;Emplacement&nbsp;» :</p>
-<ul>
-<li><span class="etat etat-poste">Atelier</span> : le nom d'un poste, l'objet s'y trouve.</li>
-<li><span class="etat etat-inconnue">lecteur non affecté</span> : l'objet a été scanné par un lecteur rattaché à aucun poste. Un clic sur la pastille ouvre ce lecteur, pour le rattacher à un poste.</li>
-<li><span class="etat etat-jamais">jamais localisé</span> : l'objet n'a jamais été scanné ni corrigé.</li>
-</ul>
-<p>Pour rechercher :</p>
-<ul>
-<li>tapez un ou plusieurs mots, ou des morceaux de mots, du nom ou d'une propriété (numéro de série, marque…), sans vous soucier des accents ni des majuscules : «&nbsp;fluke 7&nbsp;» trouve «&nbsp;Multimètre Fluke 87V n° 7&nbsp;» ;</li>
-<li>ou au moins 4 caractères du numéro de puce, dont un chiffre (ou le numéro complet), avec ou sans séparateurs («&nbsp;04:A1&nbsp;» comme «&nbsp;04a1&nbsp;») ;</li>
-<li>la liste se met à jour pendant la frappe ; «&nbsp;Effacer&nbsp;» revient à la liste complète ;</li>
-<li>depuis n'importe quel écran, <kbd><kbd>Ctrl</kbd><kbd>K</kbd></kbd> ou <kbd><kbd>/</kbd></kbd> ouvre la recherche «&nbsp;Où est…&nbsp;?&nbsp;».</li>
-</ul>
-<p>Le bouton «&nbsp;Nouvelle fiche&nbsp;» ajoute un objet à l'inventaire.</p>`);
+const inventaire = encadre(html`<p>La liste montre où se trouve chaque objet : son emplacement vient du dernier scan ou de la dernière correction à la main, et «&nbsp;Depuis&nbsp;» dit depuis quand il y est.</p>
+<p>Pour rechercher, tapez des mots du nom ou d'une propriété (marque, n° de série…), sans vous soucier des accents ni des majuscules ; en dépannage, le numéro de puce marche aussi : au moins 4 caractères, dont un chiffre (ou le numéro complet) ; depuis n'importe quel écran, <kbd><kbd>Ctrl</kbd><kbd>K</kbd></kbd> ou <kbd><kbd>/</kbd></kbd> ouvre la recherche «&nbsp;Où est…&nbsp;?&nbsp;».</p>
+<p>Cliquez sur le titre d'une colonne pour trier (un second clic inverse l'ordre ; les objets jamais localisés restent en fin), et choisissez dans les listes pour filtrer. Ajoutez une caractéristique «&nbsp;Type&nbsp;» à vos fiches (ex. Outillage) pour les trier et les filtrer par type.</p>`);
 
 // Champs du formulaire de fiche, communs à la création et à la modification : leur sens, pas
 // leurs limites (déjà écrites sous chaque champ).
@@ -67,7 +49,7 @@ ${CHAMPS_FICHE}
 <ul>
 <li>Une nouvelle fiche n'a pas de puce : l'objet reste «&nbsp;jamais localisé&nbsp;» tant qu'il n'est ni scanné ni corrigé à la main.</li>
 <li>Pour lui en donner une : sur sa fiche, cliquez sur «&nbsp;Donner une puce&nbsp;», scannez la puce sur un lecteur, puis choisissez-la.</li>
-<li>Autre possibilité : partir de «&nbsp;Puces inconnues&nbsp;» avec «&nbsp;Créer une fiche&nbsp;». Le numéro de la puce est alors déjà rempli.</li>
+<li>Autre possibilité : partir de «&nbsp;Puces inconnues&nbsp;» avec «&nbsp;Créer une fiche&nbsp;». La puce est alors déjà attribuée à la nouvelle fiche.</li>
 </ul>
 <p>La création est notée dans l'historique de la fiche.</p>`);
 
@@ -75,7 +57,7 @@ const ficheDepuisPuce = encadre(html`<p>Cette fiche est créée pour la puce sca
 ${CHAMPS_FICHE}
 <p>La puce :</p>
 <ul>
-<li>Son numéro est déjà rempli et ne se modifie pas.</li>
+<li>Elle est déjà attribuée à la fiche : le poste et l'heure de son scan sont rappelés en haut du formulaire.</li>
 <li>Dès la création, l'objet est localisé au poste de son dernier scan (ou «&nbsp;lecteur non affecté&nbsp;» si ce lecteur n'est rattaché à aucun poste).</li>
 <li>Si un avertissement orange s'affiche, cette puce a déjà appartenu à une autre fiche : ses anciens scans seront rattachés à la nouvelle. Si possible, préférez une puce neuve.</li>
 </ul>
@@ -196,7 +178,7 @@ const puces = encadre(html`<p>Chaque puce scannée qu'aucune fiche ne porte enco
 
 const associerRecherche = encadre(html`<p>Cherchez la fiche de l'objet qui porte cette puce, puis cliquez sur «&nbsp;Associer&nbsp;».</p>
 <ul>
-<li>Recherchez par des mots du nom ou d'une propriété (numéro de série, marque…), ou par au moins 4 caractères du numéro de la puce actuelle de la fiche, dont un chiffre (ou le numéro complet).</li>
+<li>Recherchez par des mots du nom ou d'une propriété (numéro de série, marque…), ou, en dépannage, par le numéro de la puce actuelle de la fiche (au moins 4 caractères dont un chiffre, ou le numéro complet).</li>
 <li>${MAX_ASSOCIATE_RESULTS} fiches au plus sont affichées : précisez la recherche si besoin.</li>
 <li>Rien n'est modifié avant la page de confirmation.</li>
 <li>L'objet n'a pas encore de fiche ? Créez-la plutôt pour cette puce, avec le lien en bas de page.</li>

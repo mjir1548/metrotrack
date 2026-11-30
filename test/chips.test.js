@@ -172,7 +172,7 @@ test('associer à une fiche sans puce : même résultat que la création (locali
     at: T2, user_id: alice, action: 'item.chip_associate', entity_id: 2,
     details: { uid: NEW, previous_uid: null, name: 'Oscilloscope' },
   });
-  assert.deepEqual(itemChanges(db, 2).map((h) => h.labels), [[['Puce associée : ', { uid: NEW }]]]);
+  assert.deepEqual(itemChanges(db, 2).map((h) => h.labels), [['Puce associée']]);
   assert.equal(scansDump(), scans);
 });
 
@@ -185,7 +185,7 @@ test('remplacer la puce d\'une fiche : ancienne puce détachée, tracée (previo
 
   assert.deepEqual(associateChip(db, alice, NEW, 1, KNOWN, T3), { id: 1, previousUid: KNOWN });
   assert.deepEqual(auditRows().at(-1).details, { uid: NEW, previous_uid: KNOWN, name: 'Multimètre' });
-  assert.deepEqual(itemChanges(db, 1).map((h) => h.labels), [[['Puce remplacée : ', { uid: NEW }, ' (remplace ', { uid: KNOWN }, ')']]]);
+  assert.deepEqual(itemChanges(db, 1).map((h) => h.labels), [['Puce remplacée']]);
   // La fiche est localisée par la nouvelle puce ; l'ancienne est redevenue inconnue.
   assert.deepEqual(location(1), { station_id: 2, at: T2, source: 'scan', reader_id: 2 });
   assert.deepEqual(listUnknownChips(db).chips, [
@@ -329,13 +329,13 @@ test('ancien propriétaire : détails d\'audit inattendus (nom absent, valeur no
 // ---------------------------------------------------------------- libellés
 
 test('changeLabels : association, remplacement et retrait de puce ; valeurs hors format jamais affichées', () => {
-  assert.deepEqual(changeLabels('item.chip_associate', JSON.stringify({ uid: NEW, previous_uid: null })), [['Puce associée : ', { uid: NEW }]]);
-  assert.deepEqual(changeLabels('item.chip_associate', JSON.stringify({ uid: NEW, previous_uid: KNOWN })), [['Puce remplacée : ', { uid: NEW }, ' (remplace ', { uid: KNOWN }, ')']]);
+  assert.deepEqual(changeLabels('item.chip_associate', JSON.stringify({ uid: NEW, previous_uid: null })), ['Puce associée']);
+  assert.deepEqual(changeLabels('item.chip_associate', JSON.stringify({ uid: NEW, previous_uid: KNOWN })), ['Puce remplacée']);
   assert.deepEqual(changeLabels('item.chip_associate', '{}'), ['Puce associée']);
   assert.deepEqual(changeLabels('item.chip_associate', 'pas du json'), ['Puce associée']);
   assert.deepEqual(changeLabels('item.chip_associate', JSON.stringify({ uid: '<b>x</b>', previous_uid: 5 })), ['Puce associée']);
-  assert.deepEqual(changeLabels('item.chip_associate', JSON.stringify({ uid: NEW, previous_uid: 'texte' })), [['Puce associée : ', { uid: NEW }]]);
-  assert.deepEqual(changeLabels('item.chip_detach', JSON.stringify({ previous_uid: KNOWN })), [['Puce retirée : ', { uid: KNOWN }]]);
+  assert.deepEqual(changeLabels('item.chip_associate', JSON.stringify({ uid: NEW, previous_uid: 'texte' })), ['Puce associée']);
+  assert.deepEqual(changeLabels('item.chip_detach', JSON.stringify({ previous_uid: KNOWN })), ['Puce retirée']);
   assert.deepEqual(changeLabels('item.chip_detach', JSON.stringify({ previous_uid: '<i>' })), ['Puce retirée']);
 });
 

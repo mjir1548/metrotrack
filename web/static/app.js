@@ -111,7 +111,8 @@
    * Recherche pendant la frappe : attend DEBOUNCE_MS après la dernière frappe, annule la requête
    * précédente encore en cours (AbortController), puis appelle onResults(query, data), ou
    * onError('session' | 'serveur'). onSlow() si la réponse tarde plus de SLOW_MS.
-   * extra : paramètres ajoutés à la requête (tout=1 : page Inventaire ; pour=association).
+   * extra : paramètres ajoutés à la requête (tout=1 : page Inventaire ; pour=association), ou
+   * fonction qui les rend au moment de la requête (filtres de l'inventaire).
    */
   function liveSearch({ extra = {}, onSlow, onResults, onError }) {
     let timer = 0;
@@ -129,7 +130,7 @@
         const mine = new AbortController();
         controller = mine;
         slowTimer = setTimeout(() => { if (controller === mine) onSlow(); }, SLOW_MS);
-        const params = new URLSearchParams({ ...extra, q: query });
+        const params = new URLSearchParams({ ...(typeof extra === 'function' ? extra() : extra), q: query });
         fetch(`${API}?${params}`, { signal: mine.signal, cache: 'no-store', headers: { Accept: 'application/json' } })
           .then((response) => {
             if (response.status === 401) throw new Error('session');
@@ -274,7 +275,7 @@
 
     function idle() {
       clearResults();
-      showMessage(el('p', 'palette-invite', 'Tapez le nom d\'un objet, un numéro de série ou quelques caractères du numéro de sa puce.'));
+      showMessage(el('p', 'palette-invite', 'Tapez le nom d\'un objet, sa marque ou son numéro de série.'));
       status.textContent = '';
     }
     state.idle = idle;
@@ -540,11 +541,12 @@
     return cell;
   }
 
+  /** headers : libellés, ou en-têtes déjà construits (<th> triables de l'inventaire). */
   function table(className, headers, rows) {
     const tableEl = el('table', `tableau ${className}`);
     const head = el('tr');
     for (const label of headers) {
-      const th = el('th', '', label);
+      const th = typeof label === 'string' ? el('th', '', label) : label;
       th.scope = 'col';
       head.append(th);
     }
@@ -558,33 +560,115 @@
     return panel;
   }
 
+  // Tri et filtres de la page Inventaire (?tri=&ordre=, ?poste=&arrivee=&puce=) : mêmes règles
+  // que server/inventory.js et server/views.js (inventoryHeaders, inventoryCount). Le serveur a
+  // déjà validé les valeurs du formulaire ; le tri est de plus comparé ici à une liste fixe.
+  const SORT_NATURAL = { objet: 'asc', type: 'asc', emplacement: 'asc', depuis: 'desc' };
+  // Colonne « Type » : présente seulement si la page propose le filtre « Type » (des fiches ont
+  // un type ; même condition que le serveur).
+  const withType = document.querySelector('select[name="type"][form="recherche-inventaire"]') !== null;
+  const SORT_COLUMNS = [['objet', 'Objet'], ['type', 'Type'], ['emplacement', 'Emplacement'], ['depuis', 'Depuis']]
+    .filter(([key]) => withType || key !== 'type');
+  const SORT_HINTS = {
+    objet: { asc: 'Trier de A à Z', desc: 'Trier de Z à A' },
+    type: { asc: 'Trier de A à Z', desc: 'Trier de Z à A' },
+    emplacement: { asc: 'Trier de A à Z', desc: 'Trier de Z à A' },
+    depuis: { asc: 'Trier du plus ancien au plus récent', desc: 'Trier du plus récent au plus ancien' },
+  };
+
+  const FILTER_NAMES = ['poste', 'arrivee', 'puce', 'type'];
+
+  /**
+   * Filtres et tri choisis, lus dans le formulaire de recherche (champs cachés tri/ordre, listes
+   * de filtres rattachées par l'attribut form) : {filters, sort}. filters : paires [nom, valeur]
+   * non vides, dans l'ordre de l'adresse produite par le serveur ; sort : {key, order} ou null.
+   */
+  function formChoices(form) {
+    const data = new FormData(form);
+    const filters = FILTER_NAMES.map((name) => [name, String(data.get(name) ?? '')]).filter(([, value]) => value !== '');
+    const key = String(data.get('tri') ?? '');
+    const order = data.get('ordre');
+    const sort = Object.hasOwn(SORT_NATURAL, key) ? { key, order: order === 'asc' || order === 'desc' ? order : SORT_NATURAL[key] } : null;
+    return { filters, sort };
+  }
+
+  /** Paramètres d'adresse de l'inventaire, dans l'ordre du serveur : q, filtres, tri. */
+  function inventoryParams(query, filters, sort) {
+    const params = new URLSearchParams(query === '' ? {} : { q: query });
+    for (const [name, value] of filters) params.set(name, value);
+    if (sort) {
+      params.set('tri', sort.key);
+      params.set('ordre', sort.order);
+    }
+    return params;
+  }
+
+  /**
+   * Compteur, même règle que le serveur (views.js, inventoryCount) : accordé sur le nombre
+   * affiché (0 et 1 au singulier), séparateur de milliers, « sur M » si un filtre est actif.
+   */
+  function inventoryCount(query, shown, sur) {
+    const noun = query === '' ? (shown > 1 ? 'objets' : 'objet') : (shown > 1 ? 'résultats' : 'résultat');
+    const count = `${shown.toLocaleString('fr-FR')} ${noun}${Number.isSafeInteger(sur) ? ` sur ${sur.toLocaleString('fr-FR')}` : ''}`;
+    return query === '' ? count : `${count} pour ${quoted(query)}`;
+  }
+
+  /** En-têtes triables (liens qui gardent saisie et filtres), comme ceux produits par le serveur. */
+  function sortHeaders(query, filters, sort) {
+    const active = sort ?? (query === '' ? { key: 'objet', order: 'asc' } : null);
+    return SORT_COLUMNS.map(([key, label]) => {
+      const isActive = active !== null && active.key === key;
+      const next = isActive ? (active.order === 'asc' ? 'desc' : 'asc') : SORT_NATURAL[key];
+      const params = inventoryParams(query, filters, { key, order: next });
+      const th = el('th');
+      if (isActive) th.setAttribute('aria-sort', active.order === 'asc' ? 'ascending' : 'descending');
+      const link = el('a', 'tri', label);
+      link.href = `/inventaire?${params}`;
+      link.title = SORT_HINTS[key][next];
+      link.append(el('span', 'visuellement-cache', `, ${SORT_HINTS[key][next].toLowerCase()}`));
+      const indicator = el('span', `tri-icone tri-icone--${isActive ? active.order : 'aucun'}`);
+      indicator.append(icon(isActive ? 'chevron' : 'tri'));
+      link.append(indicator);
+      th.append(link);
+      return th;
+    });
+  }
+
   // Ce qui change d'une page à l'autre : paramètres de l'API, résumé, lignes, état vide.
+  // sortable : en-têtes triables, tri et filtres gardés dans l'adresse (page Inventaire).
   const LIVE_PAGES = {
     inventaire: {
       params: { tout: '1' },
-      clearHref: () => '/inventaire',
-      summary: (query, total) => (query === '' ? plural(total, 'objet', 'objets') : `${plural(total, 'résultat', 'résultats')} pour ${quoted(query)}`),
+      sortable: true,
+      // sur : nombre avant filtres, donné par le serveur seulement si un filtre est actif.
+      summary: (query, total, shown, sur) => inventoryCount(query, total, sur),
       empty: (query) => emptyBox(
         el('p', '', `Aucun objet ne correspond à ${quoted(query)}.`),
-        el('p', 'texte-doux', 'Essayez un autre mot du nom ou d\'une propriété, ou quelques caractères du numéro de sa puce.'),
+        el('p', 'texte-doux', 'Essayez un autre mot du nom ou d\'une propriété (marque, numéro de série…).'),
         createLink(query),
       ),
-      body: (results) => table('tableau-inventaire', ['Objet', 'Emplacement', 'Depuis'], results.map((result) => {
+      body: (results, base, query, choices) => table(`tableau-inventaire${withType ? ' tableau-inventaire--type' : ''}`, sortHeaders(query, choices.filters, choices.sort), results.map((result) => {
         const tr = el('tr');
-        tr.append(nameCell(result), placeCell(result), sinceCell(result));
+        tr.append(nameCell(result));
+        if (withType) {
+          const typeCell = el('td');
+          typeCell.dataset.label = 'Type';
+          typeCell.append(typeof result.type === 'string' ? result.type : el('span', 'texte-doux', '—'));
+          tr.append(typeCell);
+        }
+        tr.append(placeCell(result), sinceCell(result));
         return tr;
       })),
     },
     association: {
       params: { pour: 'association' },
-      clearHref: (base) => base,
       summary: (query, total, shown) => {
         const more = total > shown ? ` · les ${shown} premières sont affichées : précisez la recherche.` : '';
         return query === '' ? `${plural(total, 'fiche', 'fiches')}${more}` : `${plural(total, 'résultat', 'résultats')} pour ${quoted(query)}${more}`;
       },
       empty: (query) => emptyBox(
         el('p', '', `Aucune fiche ne correspond à ${quoted(query)}.`),
-        el('p', 'texte-doux', 'Essayez un autre mot du nom ou d\'une propriété, ou quelques caractères du numéro de sa puce actuelle.'),
+        el('p', 'texte-doux', 'Essayez un autre mot du nom ou d\'une propriété (marque, numéro de série…).'),
       ),
       body: (results, base) => table('tableau-association', ['Objet', 'Puce', 'Emplacement', 'Action'], results.map((result) => {
         const tr = el('tr');
@@ -608,8 +692,28 @@
     return link;
   }
 
+  /**
+   * Tableau mis à jour sans recharger la page : pendant la frappe et, sur la page Inventaire, au
+   * changement d'un filtre (le focus reste sur la liste déroulante : pas de changement de contexte,
+   * WCAG 3.2.2). Rend {refresh} : relance la recherche avec la saisie et les filtres actuels.
+   */
   function setupLiveTable(input, container, kind, base) {
     const page = LIVE_PAGES[kind];
+    // Filtres et tri choisis (page Inventaire), relus dans le formulaire à chaque requête : gardés
+    // pendant la frappe, dans l'adresse et par « Effacer ».
+    const choices = () => (page.sortable ? formChoices(input.form) : { filters: [], sort: null });
+    const href = (params) => {
+      const text = params.toString();
+      return text === '' ? base : `${base}?${text}`;
+    };
+    const addressFor = (query) => {
+      const { filters, sort } = choices();
+      return href(inventoryParams(query, filters, sort));
+    };
+    const extra = () => {
+      const { filters, sort } = choices();
+      return { ...page.params, ...Object.fromEntries(inventoryParams('', filters, sort)) };
+    };
     // Résumé (« 3 résultats pour … ») : zone persistante, annoncée à chaque mise à jour.
     let summary = container.querySelector('.resultats');
     if (!summary) {
@@ -617,7 +721,10 @@
       container.prepend(summary);
     }
     summary.setAttribute('role', 'status');
-    // Instantané de départ (page chargée sans recherche) : remis tel quel quand le champ est vidé.
+    // Instantané de départ (page chargée sans recherche) : remis tel quel quand le champ est vidé,
+    // tant que les filtres sont ceux du chargement.
+    const filtersKey = () => inventoryParams('', choices().filters, null).toString();
+    const initialFilters = filtersKey();
     const initial = input.value.trim() === ''
       ? { summary: [...summary.childNodes].map((node) => node.cloneNode(true)), body: [...container.childNodes].filter((node) => node !== summary).map((node) => node.cloneNode(true)) }
       : null;
@@ -629,24 +736,43 @@
 
     function render(query, data) {
       const results = data.resultats.filter((result) => result && isId(result.id) && result.emplacement);
-      const text = page.summary(query, data.total, results.length);
-      if (query === '') summary.replaceChildren(text);
-      else {
+      const filtered = Number.isSafeInteger(data.sur);
+      const current = choices();
+      summary.replaceChildren(page.summary(query, data.total, results.length, data.sur));
+      if (query !== '') {
         const clear = el('a', '', 'Effacer');
-        clear.href = page.clearHref(base);
-        summary.replaceChildren(`${text} · `, clear);
+        clear.href = addressFor('');
+        summary.append(' · ', clear);
       }
-      replaceBody(results.length === 0 ? page.empty(query) : page.body(results, base));
+      const clearFilters = () => {
+        const link = el('a', '', 'Effacer les filtres');
+        link.href = href(inventoryParams(query, [], current.sort));
+        return link;
+      };
+      if (filtered) summary.append(' · ', clearFilters());
+      let content;
+      if (results.length > 0) content = page.body(results, base, query, current);
+      else if (filtered && data.sur > 0) {
+        const link = clearFilters();
+        link.className = 'bouton bouton-secondaire';
+        content = emptyBox(el('p', '', 'Aucun objet ne correspond à ces filtres.'), link);
+      } else if (page.sortable && query === '') {
+        // Inventaire vide (et non une recherche sans résultat) : même état vide que le serveur.
+        const create = el('a', 'bouton', 'Nouvelle fiche');
+        create.href = '/items/new';
+        content = emptyBox(el('p', '', 'Aucun objet dans l\'inventaire pour le moment.'), create);
+      } else content = page.empty(query);
+      replaceBody(content);
     }
 
     const live = liveSearch({
-      extra: page.params,
+      extra,
       onSlow: () => container.setAttribute('aria-busy', 'true'),
       onResults: (query, data) => {
         container.removeAttribute('aria-busy');
         render(query, data);
-        // L'adresse suit la recherche : recharger la page ou la partager redonne la même liste.
-        window.history.replaceState(null, '', query === '' ? base : `${base}?${new URLSearchParams({ q: query })}`);
+        // L'adresse suit la recherche et les filtres : recharger ou partager redonne la même liste.
+        window.history.replaceState(null, '', addressFor(query));
       },
       onError: (kind2) => {
         container.removeAttribute('aria-busy');
@@ -659,24 +785,36 @@
       },
     });
 
-    input.addEventListener('input', () => {
+    function refresh() {
       const query = input.value.trim();
-      if (query === '' && initial !== null) {
-        // Champ vidé : lignes de départ, sans requête.
+      if (query === '' && initial !== null && filtersKey() === initialFilters) {
+        // Champ vidé, filtres du chargement : lignes de départ, sans requête.
         live.cancel();
         container.removeAttribute('aria-busy');
         summary.replaceChildren(...initial.summary.map((node) => node.cloneNode(true)));
         replaceBody(...initial.body.map((node) => node.cloneNode(true)));
-        window.history.replaceState(null, '', base);
+        window.history.replaceState(null, '', addressFor(''));
         return;
       }
       live.run(query);
-    });
+    }
+    input.addEventListener('input', refresh);
+    return { refresh };
   }
 
   const inventoryInput = document.querySelector('input#q[aria-controls="inventaire-resultats"]');
   const inventoryResults = document.getElementById('inventaire-resultats');
-  if (inventoryInput && inventoryResults) setupLiveTable(inventoryInput, inventoryResults, 'inventaire', '/inventaire');
+  const inventoryTable = inventoryInput && inventoryResults ? setupLiveTable(inventoryInput, inventoryResults, 'inventaire', '/inventaire') : null;
+
+  // Filtres de l'inventaire : un changement de liste met la liste à jour sans recharger la page
+  // (le focus reste sur la liste déroulante). Sans script : bouton « Filtrer », envoi classique.
+  const inventoryForm = inventoryInput?.form;
+  const filterBox = document.querySelector('.filtres');
+  if (inventoryForm && inventoryTable && filterBox) {
+    for (const select of filterBox.querySelectorAll('select')) {
+      if (select.form === inventoryForm) select.addEventListener('change', () => inventoryTable.refresh());
+    }
+  }
 
   const associateInput = document.querySelector('input#q[aria-controls="association-resultats"]');
   const associateResults = document.getElementById('association-resultats');
@@ -996,6 +1134,8 @@
   const hourFormat = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
   const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
   const exactText = (ms) => `${dateFormat.format(ms)} à ${hourFormat.format(ms)}`;
+  // Puces scannées : heure aux secondes (deux puces d'un même poste dans la même minute).
+  const secondsFormat = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
   /** Jour de ms par rapport à now : 'aujourdhui', 'hier' ou null. */
   function relativeDay(ms, now) {
@@ -1041,6 +1181,14 @@
     time.dateTime = iso;
     time.title = exactText(ms);
     time.dataset.age = '';
+    return time;
+  }
+
+  /** ageTag d'une puce scannée : infobulle aux secondes. */
+  function chipAgeTag(iso) {
+    const time = ageTag(iso);
+    const ms = Date.parse(iso);
+    time.title = `${dateFormat.format(ms)} à ${secondsFormat.format(ms)}`;
     return time;
   }
 
@@ -1308,7 +1456,7 @@
 
   function guideChip(chip) {
     const text = el('p', 'etape-detail', 'Nouvelle puce · ');
-    text.append(el('strong', '', chip.poste ?? 'lecteur non affecté'), ' · ', ageTag(chip.iso));
+    text.append(el('strong', '', chip.poste ?? 'lecteur non affecté'), ' · ', chipAgeTag(chip.iso));
     guideDone([text, linkButton('bouton bouton-petit', `/chips/${chip.uid}/new`, 'ajouter', 'Créer sa fiche')]);
   }
 
@@ -1320,7 +1468,7 @@
 
   function validChip(chip) {
     return chip !== null && typeof chip === 'object' && isText(chip.uid) && UID_FORMAT.test(chip.uid)
-      && isText(chip.numero) && textOrNull(chip.poste) && isText(chip.iso) && Number.isFinite(Date.parse(chip.iso));
+      && textOrNull(chip.poste) && isText(chip.iso) && Number.isFinite(Date.parse(chip.iso));
   }
 
   function chipToDo(chip) {
@@ -1331,7 +1479,7 @@
     const text = el('p', 'encart-texte', 'Nouvelle puce · ');
     text.append(el('strong', '', chip.poste ?? 'lecteur non affecté'));
     const meta = el('p', 'encart-meta');
-    meta.append(ageTag(chip.iso));
+    meta.append(chipAgeTag(chip.iso));
     body.append(text, meta);
     const buttons = el('div', 'groupe-boutons');
     buttons.append(
@@ -1383,10 +1531,13 @@
       const pictogram = el('span', 'encart-icone');
       pictogram.append(icon('puce'));
       const body = el('div', 'encart-corps');
-      const text = el('p', 'encart-texte', 'Puce ');
-      text.append(el('span', 'uid', chip.numero));
+      const text = el('p', 'encart-texte', 'Nouvelle puce · ');
+      text.append(el('strong', '', chip.poste ?? 'lecteur non affecté'));
       const meta = el('p', 'encart-meta');
-      meta.append(el('span', 'badge badge--ok', 'Scannée à l\'instant'), ' ', el('span', 'etat etat-poste', chip.poste ?? 'lecteur non affecté'));
+      // Heure aux secondes : deux puces scannées au même poste dans la même minute restent distinctes.
+      const exact = el('time', '', `à ${secondsFormat.format(Date.parse(chip.iso))}`);
+      exact.dateTime = chip.iso;
+      meta.append(el('span', 'badge badge--ok', 'Scannée à l\'instant'), ' ', exact);
       body.append(text, meta);
       const buttons = el('div', 'groupe-boutons');
       // Toujours la page de confirmation (avertissements de remplacement ou de réutilisation).
@@ -1414,8 +1565,32 @@
   const newChipsText = (n) => (n > 1 ? `${n.toLocaleString('fr-FR')} nouvelles puces` : `${n} nouvelle puce`);
   const scansText = (n) => (Number.isSafeInteger(n) && n > 1 ? `${n.toLocaleString('fr-FR')} scans · dernier ` : '');
 
+  /**
+   * Cartes de puces au même lieu, même ancienneté affichée ou même minute : heure aux secondes (« à 14:32:05 »), comme
+   * le serveur (views.js, ambiguousChips), pour les distinguer sans numéro de puce.
+   */
+  function markAmbiguousChips() {
+    const groups = new Map();
+    const add = (key, time) => groups.set(key, [...(groups.get(key) ?? []), time]);
+    for (const card of chipCards.children) {
+      const time = card.querySelector('.encart-meta time');
+      if (!time) continue;
+      // Même ancienneté affichée, ou même minute (de part et d'autre d'un changement d'ancienneté).
+      add(`a|${card.dataset.poste}|${ageText(Date.parse(time.dateTime), Date.now())}`, time);
+      add(`m|${card.dataset.poste}|${time.dateTime.slice(0, 16)}`, time);
+    }
+    for (const times of groups.values()) {
+      if (times.length < 2) continue;
+      for (const time of times) {
+        delete time.dataset.age;
+        time.textContent = `à ${secondsFormat.format(Date.parse(time.dateTime))}`;
+      }
+    }
+  }
+
   /** Résumé (« 3 nouvelles puces ») et passage liste / état vide. */
   function updateChipsState() {
+    markAmbiguousChips();
     const shown = chipCards.children.length;
     chipCards.hidden = shown === 0;
     if (chipsEmpty) chipsEmpty.hidden = shown > 0;
@@ -1423,7 +1598,7 @@
       chipsSummary.hidden = shown === 0;
       chipsSummary.textContent = chipsTotal > shown
         ? `Plus de ${newChipsText(shown)} · les ${shown} plus récentes sont affichées. Traitez-les pour voir les suivantes.`
-        : newChipsText(shown);
+        : (shown > 1 ? `${newChipsText(shown)} · la plus récente en premier` : newChipsText(shown));
     }
   }
 
@@ -1562,9 +1737,7 @@
     const meta = el('p', 'encart-meta');
     const count = el('span', '', scansText(chip.scans));
     count.dataset.scans = '';
-    const number = el('span', 'puce-numero', `N°${NBSP}`);
-    number.append(el('span', 'uid', chip.numero));
-    meta.append(count, ageTag(chip.iso), number);
+    meta.append(count, chipAgeTag(chip.iso));
     body.append(text, meta);
     const buttons = el('div', 'groupe-boutons puce-actions');
     const create = linkButton('bouton bouton-petit puce-creer', `/chips/${chip.uid}/new`, 'ajouter', 'Créer une fiche');
@@ -1645,7 +1818,7 @@
         const count = card.querySelector('[data-scans]');
         if (count) count.textContent = scansText(chip.scans);
         const time = card.querySelector('.encart-meta time');
-        if (time) time.replaceWith(ageTag(chip.iso));
+        if (time) time.replaceWith(chipAgeTag(chip.iso));
       } else {
         card = chipCardNode(chip);
         if (after) after.after(card);

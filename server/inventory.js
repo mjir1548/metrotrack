@@ -2,6 +2,8 @@
 // La localisation n'est jamais stockée : elle est lue dans la vue item_locations (D-006).
 // Toutes les requêtes sont paramétrées : aucune donnée n'est concaténée dans le SQL.
 
+import { isSameDay } from './dates.js';
+
 export const MAX_QUERY_CHARS = 100;
 // Nombre maximal de scans examinés par objet pour trouver son heure d'arrivée (withLocations).
 // Borne le coût d'un affichage quelle que soit la longueur de la série au même endroit : au
@@ -375,12 +377,12 @@ function listRowsFor(db, ids) {
   const json = JSON.stringify(ids);
   const rows = db.prepare(
     `${withLocations('l.item_id IN (SELECT value FROM json_each(?))')}
-     SELECT i.id, i.name, i.uid_nfc, ${LOCATION_COLUMNS}
+     SELECT i.id, i.name, i.uid_nfc, i.properties, ${LOCATION_COLUMNS}
        FROM items i
        LEFT JOIN locations l ON l.item_id = i.id
        LEFT JOIN stations st ON st.id = l.station_id
       WHERE i.id IN (SELECT value FROM json_each(?))`
-  ).all(json, json);
+  ).all(json, json).map(withType);
   const byId = new Map(rows.map((row) => [row.id, row]));
   return ids.map((id) => byId.get(id)).filter((row) => row !== undefined);
 }
@@ -396,12 +398,203 @@ export function listItems(db, query) {
   if (query !== '') return listRowsFor(db, rankedMatches(db, query).map((match) => match.id));
   const rows = db.prepare(
     `${withLocations('1')}
-     SELECT i.id, i.name, i.uid_nfc, ${LOCATION_COLUMNS}
+     SELECT i.id, i.name, i.uid_nfc, i.properties, ${LOCATION_COLUMNS}
        FROM items i
        LEFT JOIN locations l ON l.item_id = i.id
        LEFT JOIN stations st ON st.id = l.station_id`
-  ).all();
+  ).all().map(withType);
   return rows.sort((a, b) => collator.compare(a.name, b.name) || a.id - b.id);
+}
+
+// ---------------------------------------------------------------- type d'objet
+//
+// Pas de colonne dédiée (aucun changement de schéma) : le type d'un objet est la valeur de sa
+// propriété libre « Type » (ou, à défaut, « Catégorie »), clé comparée sans casse ni accents
+// (fold). Valeur vide ou faite de blancs : pas de type.
+export const TYPE_KEY = 'Type';
+const TYPE_KEYS = ['type', 'categorie'];
+
+/** Propriétés stockées (texte JSON) → type (texte) ou null. */
+export function itemType(propertiesJson) {
+  const pairs = propertyPairs(propertiesJson);
+  for (const wanted of TYPE_KEYS) {
+    const pair = pairs.find(([key]) => fold(key).trim() === wanted);
+    if (pair && pair[1].trim() !== '') return pair[1].trim();
+  }
+  return null;
+}
+
+/** Ligne SQL avec properties → ligne de liste avec type, sans les propriétés (inutiles ensuite). */
+function withType(row) {
+  const { properties, ...rest } = row;
+  return { ...rest, type: itemType(properties) };
+}
+
+/**
+ * Types existants dans tout l'inventaire, triés A→Z (collator), sans doublon à la casse et aux
+ * accents près (la première graphie rencontrée, par numéro de fiche, est gardée).
+ */
+export function listTypes(db) {
+  const seen = new Map();
+  for (const { properties } of db.prepare('SELECT properties FROM items ORDER BY id').all()) {
+    const type = itemType(properties);
+    if (type !== null && !seen.has(fold(type))) seen.set(fold(type), type);
+  }
+  return [...seen.values()].sort((a, b) => collator.compare(a, b));
+}
+
+// ---------------------------------------------------------------- tri de la liste
+//
+// Paramètres d'URL de la page Inventaire : ?tri=objet|emplacement|depuis&ordre=asc|desc.
+// Ordre « naturel » d'une colonne (premier clic) : objet et emplacement de A à Z, depuis : le plus
+// récent d'abord. Les valeurs reçues ne sont comparées qu'à ces listes fixes : aucune n'entre
+// dans le SQL ni dans le HTML telle quelle. Valeur inconnue : ignorée (tri par défaut).
+export const SORT_NATURAL_ORDER = Object.freeze({ objet: 'asc', type: 'asc', emplacement: 'asc', depuis: 'desc' });
+
+/**
+ * Paramètres ?tri= et ?ordre= → {key, order}, ou null (pas de tri choisi, ou colonne inconnue).
+ * Colonne connue mais ordre absent ou inconnu : ordre naturel de la colonne.
+ */
+export function parseSort(key, order) {
+  if (typeof key !== 'string' || !Object.hasOwn(SORT_NATURAL_ORDER, key)) return null;
+  return { key, order: order === 'asc' || order === 'desc' ? order : SORT_NATURAL_ORDER[key] };
+}
+
+/**
+ * Groupe d'une ligne pour le tri par emplacement : 0 poste nommé, 1 lecteur non affecté, 2 poste
+ * supprimé (station_id renseigné, nom introuvable), 3 jamais localisé. Les groupes 1 à 3 restent
+ * après les postes nommés, dans cet ordre, que le tri soit croissant ou décroissant.
+ */
+function placeGroup(row) {
+  if (row.at === null) return 3;
+  if (row.station_id === null) return 1;
+  return row.station_name === null || row.station_name === undefined ? 2 : 0;
+}
+
+/**
+ * Lignes de liste (listItems) → nouvelle liste triée selon sort ({key, order}, parseSort).
+ * - type : propriété « Type » (itemType), A→Z ou Z→A, fiches sans type en fin ;
+ * - objet : nom (collator : casse et accents ignorés, « Poste 2 » avant « Poste 10 ») ;
+ * - emplacement : postes nommés A→Z (ou Z→A), puis « lecteur non affecté », « poste supprimé »
+ *   et « jamais localisé », toujours en fin et dans cet ordre (placeGroup) ;
+ * - depuis : heure d'arrivée (arrived_at, ou at à défaut, comme l'affichage) ; heures ISO 8601
+ *   UTC au même format, donc l'ordre alphabétique est l'ordre chronologique. Les jamais
+ *   localisés restent en fin dans les deux ordres ;
+ * - égalités départagées par le nom (A à Z, quel que soit l'ordre), puis par le numéro de fiche.
+ */
+export function sortItems(rows, { key, order }) {
+  const sign = order === 'desc' ? -1 : 1;
+  const byName = (a, b) => collator.compare(a.name, b.name) || a.id - b.id;
+  let compare;
+  if (key === 'objet') compare = (a, b) => sign * byName(a, b);
+  else if (key === 'type') {
+    // Fiches sans type toujours en fin ; égalités par nom.
+    compare = (a, b) => {
+      if (a.type === null || b.type === null) return a.type === b.type ? byName(a, b) : a.type === null ? 1 : -1;
+      return sign * collator.compare(a.type, b.type) || byName(a, b);
+    };
+  } else if (key === 'emplacement') {
+    compare = (a, b) => {
+      const groupA = placeGroup(a);
+      const groupB = placeGroup(b);
+      if (groupA !== groupB) return groupA - groupB;
+      return (groupA === 0 ? sign * collator.compare(a.station_name, b.station_name) : 0) || byName(a, b);
+    };
+  } else {
+    compare = (a, b) => {
+      const lostA = a.at === null;
+      const lostB = b.at === null;
+      if (lostA || lostB) return lostA === lostB ? byName(a, b) : lostA ? 1 : -1;
+      const x = a.arrived_at ?? a.at;
+      const y = b.arrived_at ?? b.at;
+      return sign * (x < y ? -1 : x > y ? 1 : 0) || byName(a, b);
+    };
+  }
+  return [...rows].sort(compare);
+}
+
+// ---------------------------------------------------------------- filtres de la liste
+//
+// Paramètres d'URL de la page Inventaire, combinables entre eux, avec la recherche et le tri :
+//   ?poste=<numéro de poste existant>|non-affecte|jamais   ?arrivee=aujourdhui|7j|plus-7j|plus-30j
+//   ?puce=avec|sans   ?type=<type existant>|-  (« - » : sans type)
+// « arrivee » porte sur l'heure d'arrivée à l'emplacement actuel (D-016, colonne « Depuis ») ;
+// les objets jamais localisés n'ont pas d'arrivée et sont exclus par ces filtres.
+// Valeurs comparées à des listes fixes (ou aux postes existants) : valeur inconnue ignorée.
+export const ARRIVAL_FILTERS = Object.freeze(['aujourdhui', '7j', 'plus-7j', 'plus-30j']);
+export const CHIP_FILTERS = Object.freeze(['avec', 'sans']);
+export const NO_TYPE = '-'; // valeur du filtre « Sans type »
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Paramètres reçus (textes ou null) → {station, arrival, chip}, chacun null si absent ou
+ * inconnu. station : numéro (Number) d'un poste de stationIds, 'non-affecte' (vu en dernier par
+ * un lecteur rattaché à aucun poste) ou 'jamais'.
+ */
+export function parseFilters({ poste, arrivee, puce, type = null }, stationIds, types = []) {
+  let station = null;
+  if (poste === 'jamais' || poste === 'non-affecte') station = poste;
+  else if (typeof poste === 'string' && /^[1-9][0-9]{0,15}$/.test(poste) && stationIds.includes(Number(poste))) station = Number(poste);
+  return {
+    station,
+    arrival: ARRIVAL_FILTERS.includes(arrivee) ? arrivee : null,
+    chip: CHIP_FILTERS.includes(puce) ? puce : null,
+    // Type : « - » (sans type) ou un type existant (graphie de listTypes), sinon ignoré.
+    type: type === NO_TYPE ? NO_TYPE : (typeof type === 'string' ? types.find((t) => fold(t) === fold(type)) ?? null : null),
+  };
+}
+
+/** Au moins un filtre actif ? */
+export function hasFilters(filters) {
+  return filters.station !== null || filters.arrival !== null || filters.chip !== null || (filters.type ?? null) !== null;
+}
+
+/**
+ * Lignes de liste (listItems) → celles qui passent tous les filtres, dans le même ordre.
+ * now : instant de référence (ms) ; « aujourd'hui » : même jour calendaire que now, dans le
+ * fuseau du serveur (comme l'affichage des dates) ; 7 et 30 jours : durées glissantes.
+ */
+export function filterItems(rows, filters, now, timeZone = undefined) {
+  if (!hasFilters(filters)) return rows;
+  return rows.filter((row) => {
+    if (filters.station === 'jamais' && row.at !== null) return false;
+    if (filters.station === 'non-affecte' && (row.at === null || row.station_id !== null)) return false;
+    if (typeof filters.station === 'number' && (row.at === null || row.station_id !== filters.station)) return false;
+    if (filters.chip === 'avec' && row.uid_nfc === null) return false;
+    if (filters.chip === 'sans' && row.uid_nfc !== null) return false;
+    if (filters.type === NO_TYPE && row.type !== null) return false;
+    if (typeof filters.type === 'string' && filters.type !== NO_TYPE && (row.type === null || fold(row.type) !== fold(filters.type))) return false;
+    if (filters.arrival !== null) {
+      if (row.at === null) return false;
+      const iso = row.arrived_at ?? row.at;
+      const elapsed = now - Date.parse(iso);
+      if (filters.arrival === 'aujourdhui' && !isSameDay(iso, now, timeZone)) return false;
+      if (filters.arrival === '7j' && !(elapsed <= 7 * DAY_MS)) return false;
+      if (filters.arrival === 'plus-7j' && !(elapsed > 7 * DAY_MS)) return false;
+      if (filters.arrival === 'plus-30j' && !(elapsed > 30 * DAY_MS)) return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * Paramètres d'adresse de la page Inventaire (liens de tri, « Effacer », formulaire), dans un
+ * ordre fixe : q, filtres, tri. Les parties à omettre sont passées à null.
+ */
+export function inventoryParams({ query = '', filters = null, sort = null } = {}) {
+  const params = new URLSearchParams();
+  if (query !== '') params.set('q', query);
+  if (filters !== null) {
+    if (filters.station !== null) params.set('poste', String(filters.station));
+    if (filters.arrival !== null) params.set('arrivee', filters.arrival);
+    if (filters.chip !== null) params.set('puce', filters.chip);
+    if ((filters.type ?? null) !== null) params.set('type', filters.type);
+  }
+  if (sort !== null) {
+    params.set('tri', sort.key);
+    params.set('ordre', sort.order);
+  }
+  return params;
 }
 
 /**

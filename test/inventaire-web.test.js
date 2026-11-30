@@ -155,7 +155,7 @@ test('liste : en-têtes de sécurité, bandeau (Inventaire actif, compte, décon
   assert.match(res.body, /<span class="visuellement-cache">Connecté en tant que <\/span><strong>alice<\/strong>/);
   assert.ok(res.body.includes(`<input type="hidden" name="csrf" value="${csrfTokenFor(token)}">`));
   assert.ok(res.body.includes('<form method="post" action="/logout">'));
-  assert.ok(res.body.includes('<form class="recherche recherche--direct" method="get" action="/inventaire" role="search">'));
+  assert.ok(res.body.includes('<form class="recherche recherche--direct" method="get" action="/inventaire" role="search" id="recherche-inventaire">'));
   assert.ok(res.body.includes('6 objets'));
 });
 
@@ -311,7 +311,7 @@ test('recherche : accent combinant isolé (?q=%CC%81) → tout l\'inventaire, ch
     assert.deepEqual(ids(res.body), ids(all.body), path);
     assert.ok(res.body.includes('id="q" name="q" type="search" value=""'), path);
     assert.ok(!withoutHelp(res.body).includes('Effacer'), path);
-    assert.match(res.body, /<p class="resultats">\d+ objets<\/p>/, path);
+    assert.match(res.body, /<p class="resultats" role="status">\d+ objets<\/p>/, path);
   }
 });
 
@@ -335,8 +335,11 @@ test('fiche : UID groupé en chasse fixe, propriétés en <dl>, dates, fil d\'Ar
   assert.ok(sheet.body.includes('<span class="uid">04 A1 B2 C3 D4 E5 F6</span>'));
   assert.ok(sheet.body.includes('<dl class="proprietes">\n<div><dt>Marque</dt><dd>Fluke</dd></div>'));
   assert.ok(sheet.body.includes('<nav class="fil" aria-label="Fil d\'Ariane">\n<a href="/inventaire">Inventaire</a>'));
-  // Étape U3 : carte « Identification » avec le seul numéro de puce ; la création est dans la frise.
-  assert.ok(sheet.body.includes('<p class="numero-puce"><span class="etiquette">Numéro de puce</span><span class="numero-puce-droite"><span class="uid">04 A1 B2 C3 D4 E5 F6</span> <a class="lien-simple" href="/items/1/puce">Changer</a></span></p>'));
+  // Carte « Identification » : la puce est attribuée ; son numéro est replié dans « Détails
+  // techniques » (pas dans l'affichage principal). La création est dans la frise.
+  assert.ok(sheet.body.includes('<p class="numero-puce"><span>Une puce est attribuée à cet objet.</span><a class="lien-simple" href="/items/1/puce">Changer</a></p>'));
+  assert.ok(sheet.body.includes('<details class="details-techniques">\n<summary>Détails techniques</summary>\n<dl>\n<div><dt>Numéro de puce</dt><dd><span class="uid">04 A1 B2 C3 D4 E5 F6</span></dd></div>'));
+  assert.equal(sheet.body.split('04 A1 B2 C3 D4 E5 F6').length, 2, 'numéro de puce une seule fois, dans les détails techniques');
   assert.match(sheet.body, /<li class="frise-etape frise-etape--creation">\n<p class="frise-quand"><time datetime="2026-11-17T/);
   assert.ok(sheet.body.includes('<li><a href="/inventaire" aria-current="true">Inventaire</a></li>'), 'Inventaire courant (sous-page : aria-current="true")');
 

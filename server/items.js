@@ -10,7 +10,7 @@
 // n'est posé que par l'association d'une puce scannée (server/chips.js, étape 7), qui réutilise
 // insertItem, inTransaction et audit.
 
-import { CONTROL_CHARS, LINE_BLANKS, UID_FORMAT, collator, propertyPairs } from './inventory.js';
+import { CONTROL_CHARS, LINE_BLANKS, UID_FORMAT, TYPE_KEY, collator, propertyPairs } from './inventory.js';
 
 // Bornes des saisies, en caractères comptés en unités UTF-16 (text.length), comme l'attribut
 // HTML maxlength : le navigateur et le serveur appliquent la même limite (un emoji hors du
@@ -109,6 +109,9 @@ export function validateItemInput({ name, notes, keys = [], values = [] }) {
     const key = cleanLine(keys[i]);
     const value = cleanLine(values[i]);
     if (key === '' && value === '') form.blankRows++; // ligne vide : ignorée
+    // Ligne « Type » proposée par le formulaire d'une nouvelle fiche, laissée sans valeur :
+    // ignorée aussi (le type est facultatif ; web.js, newItemForm).
+    else if (key === TYPE_KEY && value === '') form.blankRows++;
     else form.rows.push({ key, value, error: null });
   }
 
@@ -306,8 +309,8 @@ export function itemChanges(db, itemId, limit = HISTORY_ENTRIES) {
 
 /**
  * Libellés en langage simple d'une ligne d'audit de fiche (jamais le JSON brut) : une liste de
- * libellés, chacun un texte ou, s'il contient un numéro de puce, une liste de segments (textes et
- * objets {uid}, que la page affiche en chasse fixe, views.js). Aucun HTML n'est produit ici.
+ * textes. Les numéros de puce n'y figurent pas : ils n'aident pas l'utilisateur (ils restent dans
+ * le journal, audit_log). Aucun HTML n'est produit ici.
  * Modification : un libellé par changement (« Nom modifié », « Propriété « Marque » ajoutée »…).
  */
 export function changeLabels(action, detailsJson) {
@@ -318,19 +321,11 @@ export function changeLabels(action, detailsJson) {
     details = null;
   }
   if (details === null || typeof details !== 'object') details = {};
-  // UID lu dans le journal : affiché seulement s'il a le format d'un UID (texte libre exclu).
-  const uidOf = (value) => (typeof value === 'string' && UID_FORMAT.test(value) ? { uid: value } : null);
+  // Puce remplacée : l'ancienne puce est au format d'un UID dans le journal.
+  const isUid = (value) => typeof value === 'string' && UID_FORMAT.test(value);
   switch (action) {
-    case ACTIONS.chipAssociate: {
-      const uid = uidOf(details.uid);
-      const previous = uidOf(details.previous_uid);
-      if (uid === null) return ['Puce associée'];
-      return [previous === null ? ['Puce associée : ', uid] : ['Puce remplacée : ', uid, ' (remplace ', previous, ')']];
-    }
-    case ACTIONS.chipDetach: {
-      const previous = uidOf(details.previous_uid);
-      return [previous === null ? 'Puce retirée' : ['Puce retirée : ', previous]];
-    }
+    case ACTIONS.chipAssociate: return [isUid(details.previous_uid) ? 'Puce remplacée' : 'Puce associée'];
+    case ACTIONS.chipDetach: return ['Puce retirée'];
     case ACTIONS.update: {
       const labels = [];
       if (Object.hasOwn(details, 'name')) labels.push('Nom modifié');

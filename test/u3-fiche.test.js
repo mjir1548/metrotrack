@@ -273,12 +273,14 @@ test('donner une puce : état vide utile, puis puces inconnues récentes (la plu
   const empty = await page(`/items/${id}/puce`);
   assert.equal(empty.status, 200);
   assert.ok(empty.body.includes('<h1>Donner une puce</h1>'));
-  assert.ok(empty.body.includes('Scannez la puce sur n\'importe quel lecteur, puis choisissez-la ici. <a href="/items/'));
+  assert.ok(empty.body.includes('Scannez la puce sur n\'importe quel lecteur, puis choisissez-la ici (la plus récente en premier). <a href="/items/'));
   assert.ok(empty.body.includes('Aucune puce inconnue pour l\'instant. Scannez la nouvelle puce sur un lecteur : elle apparaîtra ici.'));
   scanAt(2, 2, '0B000001', T(500));
   scanAt(1, 1, '0B000002', T(510));
   const list = (await page(`/items/${id}/puce`)).body;
-  assert.ok(list.indexOf('0B 00 00 02') < list.indexOf('0B 00 00 01'), 'la plus récente en premier');
+  // Les puces sont désignées par leur poste et leur heure, sans numéro ; l'ordre se lit dans data-uid.
+  assert.ok(list.indexOf('data-uid="0B000002"') < list.indexOf('data-uid="0B000001"'), 'la plus récente en premier');
+  assert.ok(!list.includes('0B 00 00 0'), 'aucun numéro de puce affiché');
   assert.ok(list.includes(`<form method="post" action="/chips/0B000002/associate/${id}">`));
   assert.ok(list.includes('<input type="hidden" name="previous" value="">'));
   const scans = db.prepare('SELECT count(*) AS n FROM scans').get().n;
@@ -288,14 +290,15 @@ test('donner une puce : état vide utile, puis puces inconnues récentes (la plu
   assert.equal(getItem(db, id).uid_nfc, '0B000002');
   assert.equal(getItem(db, id).station_name, 'Poste A', 'localisée au dernier scan de la puce');
   assert.equal(db.prepare('SELECT count(*) AS n FROM scans').get().n, scans);
-  assert.deepEqual(itemChanges(db, id)[0].labels, [['Puce associée : ', { uid: '0B000002' }]]);
+  assert.deepEqual(itemChanges(db, id)[0].labels, ['Puce associée']);
 });
 
 test('changer de puce : avertissement de remplacement, puis confirmation de l\'étape 7 (depuis la fiche) ; fiche changée entre-temps → 409 sans écriture', async () => {
   const id = db.prepare("SELECT id FROM items WHERE name = 'Alimentation'").get().id;
   const list = (await page(`/items/${id}/puce`)).body;
   assert.ok(list.includes('<h1>Changer de puce</h1>'));
-  assert.ok(list.includes('Puce actuelle : <span class="uid">0B 00 00 02</span>. L\'historique est conservé ; les prochains scans viendront de la nouvelle puce.'));
+  assert.ok(list.includes('Cette fiche a déjà une puce : la nouvelle la remplacera. L\'historique est conservé ; les prochains scans viendront de la nouvelle puce.'));
+  assert.ok(!list.includes('0B 00 00 02'), 'numéro de la puce actuelle non affiché');
   assert.ok(list.includes(`href="/chips/0B000001/associate/${id}?depuis=fiche"`));
   assert.ok(!list.includes('<form method="post" action="/chips/'), 'pas de remplacement sans confirmation');
   const confirm = (await page(`/chips/0B000001/associate/${id}?depuis=fiche`)).body;
@@ -337,7 +340,7 @@ test('retirer la puce : confirmation en une phrase, retrait audité, puce redeve
   const id = db.prepare("SELECT id FROM items WHERE name = 'Alimentation'").get().id;
   const confirm = await page(`/items/${id}/retirer-puce`);
   assert.equal(confirm.status, 200);
-  assert.ok(confirm.body.includes('<p>La puce <span class="uid">0B 00 00 01</span> sera détachée de cette fiche et redeviendra inconnue.</p>'));
+  assert.ok(confirm.body.includes('<p>La puce sera détachée de cette fiche et redeviendra inconnue.</p>'));
   assert.ok(confirm.body.includes(`<form method="post" action="/items/${id}/retirer-puce">`));
   assert.ok(confirm.body.includes('<input type="hidden" name="previous" value="0B000001">'));
   // Emplacement donné par un scan, à un poste : case « Garder … » cochée par défaut.
@@ -363,11 +366,12 @@ test('retirer la puce : confirmation en une phrase, retrait audité, puce redeve
   const sheet = (await page(res.headers.location)).body;
   assert.ok(sheet.includes('<p class="succes" role="status">Puce retirée. Emplacement : jamais localisé.</p>'));
   // Frise : repère « Puce retirée », et les scans de la puce pendant sa période restent.
-  assert.ok(frise(sheet).includes('<p class="frise-lieu">Puce retirée : <span class="uid">0B 00 00 01</span></p>'));
+  assert.ok(frise(sheet).includes('<p class="frise-lieu">Puce retirée</p>'));
   assert.ok(!frise(sheet).includes('Emplacement actuel</span>'), 'plus d\'emplacement actuel');
-  assert.ok(sheet.includes('<p class="modification-quoi">Puce retirée : <span class="uid">0B 00 00 01</span></p>'));
+  assert.ok(sheet.includes('<p class="modification-quoi">Puce retirée</p>'));
+  assert.ok(!sheet.includes('0B 00 00 01'), 'numéro de l\'ancienne puce affiché nulle part');
   assert.ok(sheet.includes(`href="/items/${id}/puce"`), '« Donner une puce » proposé');
-  assert.ok((await page('/chips')).body.includes('0B 00 00 01'), 'de retour dans les puces inconnues');
+  assert.ok((await page('/chips')).body.includes('data-uid="0B000001"'), 'de retour dans les puces inconnues');
   // Fiche sans puce : la page le dit, sans formulaire.
   const none = (await page(`/items/${id}/retirer-puce`)).body;
   assert.ok(none.includes('Cette fiche n\'a pas de puce : il n\'y a rien à retirer.'));
@@ -429,7 +433,8 @@ test('frise : toutes les puces successives, chacune pendant sa période ; repèr
   assert.deepEqual(kinds, ['puce:changee', 'scan:Poste B:0E000002', 'scan:Poste B:0E000001', 'puce:donnee', 'scan:Poste A:0E000001', 'creation']);
   assert.ok(entries.find((e) => e.uid === '0E000002' && e.type === 'scan').current, 'emplacement actuel : dernier scan de la puce actuelle');
   const html = (await page(`/items/${id}`)).body;
-  assert.ok(frise(html).includes('<p class="frise-lieu">Puce changée : <span class="uid">0E 00 00 02</span> (remplace <span class="uid">0E 00 00 01</span>)</p>'));
+  assert.ok(frise(html).includes('<p class="frise-lieu">Puce changée</p>'));
+  assert.ok(!frise(html).includes('0E 00 00 0'), 'aucun numéro de puce dans la frise');
   assert.ok(frise(html).includes('<span class="frise-noeud"><svg class="ic" aria-hidden="true"><use href="#i-puce"></use></svg></span>'));
   assert.ok(!frise(html).includes('Magasin'));
 });

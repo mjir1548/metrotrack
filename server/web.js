@@ -27,7 +27,8 @@ import {
   SESSION_COOKIE, createSession, findSession, deleteSession, csrfTokenFor, newToken, isTokenFormat, safeEqual,
 } from './sessions.js';
 import { isSafeHtml } from './html.js';
-import { listItems, searchItems, getItem, parseItemId, parseUid, normalizeQuery } from './inventory.js';
+import { listItems, searchItems, getItem, parseItemId, parseUid, normalizeQuery, parseSort, sortItems,
+  parseFilters, filterItems, hasFilters, listTypes, TYPE_KEY } from './inventory.js';
 import { itemTimeline, parseCursor, TIMELINE_ENTRIES, TIMELINE_PAGE_ENTRIES } from './timeline.js';
 import {
   validateItemInput, createItem, updateItem, deleteItem, correctLocation, listStations, itemChanges, MAX_PROPERTIES,
@@ -322,13 +323,38 @@ function home(ctx, req, res) {
   sendHtml(res, 200, homeView(pageUser(ctx, session), { ...homeData(ctx.db, now), now, notice: queryParam(req, 'ok') }));
 }
 
-// Liste de l'inventaire, avec recherche facultative (?q=).
+/**
+ * Liste de la page Inventaire (et du filtre pendant la frappe, /api/recherche?tout=1) :
+ * recherche ?q=, filtres ?poste=&arrivee=&puce=&type= et tri ?tri=&ordre= (inventory.js : toute valeur
+ * inconnue est ignorée, jamais d'erreur). Sans tri choisi : ordre alphabétique, ou pertinence
+ * pendant une recherche (comportement d'avant le tri).
+ * Rend {query, sort, filters, stations, types, total (avant filtres), items, unassigned}. types :
+ * types existants (colonne et filtre « Type » affichés seulement s'il y en a). unassigned :
+ * proposer le filtre « Lecteur non affecté » (des fiches de la recherche sont dans ce cas, ou ce
+ * filtre est déjà choisi).
+ */
+function inventoryList(ctx, req, query, now) {
+  const stations = listStations(ctx.db);
+  const types = listTypes(ctx.db);
+  const sort = parseSort(queryParam(req, 'tri'), queryParam(req, 'ordre'));
+  const filters = parseFilters(
+    { poste: queryParam(req, 'poste'), arrivee: queryParam(req, 'arrivee'), puce: queryParam(req, 'puce'), type: queryParam(req, 'type') },
+    stations.map((station) => station.id),
+    types,
+  );
+  const found = listItems(ctx.db, query);
+  const kept = filterItems(found, filters, now);
+  const unassigned = filters.station === 'non-affecte' || found.some((row) => row.at !== null && row.station_id === null);
+  return { query, sort, filters, stations, types, total: found.length, items: sort === null ? kept : sortItems(kept, sort), unassigned };
+}
+
+// Page Inventaire : recherche, filtres et tri facultatifs (inventoryList).
 function inventory(ctx, req, res) {
   const session = currentSession(ctx, req);
   if (!session) return redirect(res, '/login');
-  const query = normalizeQuery(queryParam(req, 'q'));
-  const items = listItems(ctx.db, query);
-  sendHtml(res, 200, inventoryPage(pageUser(ctx, session), { query, items, now: Date.now(), notice: queryParam(req, 'ok') }));
+  const now = Date.now();
+  const list = inventoryList(ctx, req, normalizeQuery(queryParam(req, 'q')), now);
+  sendHtml(res, 200, inventoryPage(pageUser(ctx, session), { ...list, now, notice: queryParam(req, 'ok') }));
 }
 
 // Fiche d'un objet. La session est vérifiée AVANT l'identifiant : sans session, toute adresse
@@ -464,9 +490,13 @@ function searchApi(ctx, req, res) {
     return sendJson(res, 200, { total: items.length, resultats: shown });
   }
   if (queryParam(req, 'tout') === '1') {
-    // Page Inventaire : toutes les fiches, lignes allégées (ce qu'affiche une ligne du tableau).
-    const items = listItems(ctx.db, query);
-    return sendJson(res, 200, { total: items.length, resultats: items.map((row) => searchResult(row, now, { compact: true })) });
+    // Page Inventaire : toutes les fiches, lignes allégées (ce qu'affiche une ligne du tableau),
+    // avec les filtres et le tri de la page (inventoryList). sur : nombre avant filtres, donné
+    // seulement si un filtre est actif (« 3 objets sur 25 »).
+    const { filters, total, items } = inventoryList(ctx, req, query, now);
+    const body = { total: items.length, resultats: items.map((row) => searchResult(row, now, { compact: true })) };
+    if (hasFilters(filters)) body.sur = total;
+    return sendJson(res, 200, body);
   }
   const { total, items } = searchItems(ctx.db, query);
   sendJson(res, 200, { total, resultats: items.map((row) => searchResult(row, now)) });
@@ -536,14 +566,22 @@ function chipsApi(ctx, req, res) {
 // Une saisie invalide réaffiche le formulaire, avec les valeurs saisies et les erreurs, en 400.
 // Une action réussie redirige (303) vers une page fixe avec un code ?ok= constant.
 
+/**
+ * Formulaire d'une NOUVELLE fiche : la première ligne de propriété propose la clé « Type »
+ * (valeur vide, facultative : laissée vide, la ligne est ignorée, items.js validateItemInput),
+ * puis les lignes vides habituelles (BLANK_ROWS au total).
+ */
+function newItemForm(name) {
+  return { name, notes: '', rows: [{ key: TYPE_KEY, value: '', error: null }], blankRows: BLANK_ROWS - 1 };
+}
+
 function newItemPage(ctx, req, res) {
   const session = currentSession(ctx, req);
   if (!session) return redirect(res, '/login');
   // ?nom= : nom pré-rempli (bouton « Créer la fiche » de la recherche sans résultat). Nettoyé
   // comme un nom saisi (cleanLine) et borné ; échappé par le gabarit ; rien n'est enregistré.
   const name = [...cleanLine(queryParam(req, 'nom'))].slice(0, MAX_NAME_CHARS).join('');
-  const form = { name, notes: '', rows: [], blankRows: BLANK_ROWS };
-  sendHtml(res, 200, itemFormPage(pageUser(ctx, session), { item: null, form, errors: {} }));
+  sendHtml(res, 200, itemFormPage(pageUser(ctx, session), { item: null, form: newItemForm(name), errors: {}, types: listTypes(ctx.db) }));
 }
 
 function createItemAction(ctx, req, res) {
@@ -564,7 +602,7 @@ function editItemPage(ctx, req, res, idText) {
   if (!item) return;
   const rows = item.properties.map(([key, value]) => ({ key, value, error: null }));
   const form = withBlankRows({ name: item.name, notes: item.notes, rows }, BLANK_ROWS);
-  sendHtml(res, 200, itemFormPage(user, { item, form, errors: {} }));
+  sendHtml(res, 200, itemFormPage(user, { item, form, errors: {}, types: listTypes(ctx.db) }));
 }
 
 function updateItemAction(ctx, req, res, idText) {
@@ -666,11 +704,11 @@ function submittedItem(ctx, res, user, form, item, chip = null) {
   const shownChip = () => (chip === null ? null : withPreviousOwner(ctx, chip));
   if (form.get('action') === ADD_ROWS_ACTION) {
     const rows = result.form.rows.map((row) => ({ ...row, error: null }));
-    sendHtml(res, 200, itemFormPage(user, { item, chip: shownChip(), now, form: withBlankRows({ ...result.form, rows }, result.form.blankRows + BLANK_ROWS), errors: {} }));
+    sendHtml(res, 200, itemFormPage(user, { item, chip: shownChip(), now, form: withBlankRows({ ...result.form, rows }, result.form.blankRows + BLANK_ROWS), errors: {}, types: listTypes(ctx.db) }));
     return null;
   }
   if (!result.ok) {
-    sendHtml(res, 400, itemFormPage(user, { item, chip: shownChip(), now, form: withBlankRows(result.form, BLANK_ROWS), errors: result.errors }));
+    sendHtml(res, 400, itemFormPage(user, { item, chip: shownChip(), now, form: withBlankRows(result.form, BLANK_ROWS), errors: result.errors, types: listTypes(ctx.db) }));
     return null;
   }
   return result.item;
@@ -1065,8 +1103,7 @@ function newChipItemPage(ctx, req, res, uidText) {
   const user = pageUser(ctx, session);
   const chip = findUnknownChip(ctx, res, user, uidText);
   if (!chip) return;
-  const form = { name: '', notes: '', rows: [], blankRows: BLANK_ROWS };
-  sendHtml(res, 200, itemFormPage(user, { item: null, chip: withPreviousOwner(ctx, chip), now: Date.now(), form, errors: {} }));
+  sendHtml(res, 200, itemFormPage(user, { item: null, chip: withPreviousOwner(ctx, chip), now: Date.now(), form: newItemForm(''), errors: {}, types: listTypes(ctx.db) }));
 }
 
 function createChipItemAction(ctx, req, res, uidText) {

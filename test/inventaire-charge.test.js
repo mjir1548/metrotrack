@@ -77,7 +77,7 @@ test(`liste de ${ITEMS} objets avec ${SCANS} scans : toutes les lignes, en moins
   const res = await page('/inventaire');
   t.diagnostic(`GET / : ${Math.round(res.ms)} ms, ${Math.round(res.body.length / 1024)} Kio`);
   assert.equal(res.status, 200);
-  assert.ok(res.body.includes(`${ITEMS} objets`));
+  assert.ok(res.body.includes(`${ITEMS.toLocaleString("fr-FR")} objets`));
   assert.equal(res.body.match(/class="lien-objet"/g).length, ITEMS);
   assert.ok(res.ms < MAX_MS, `${Math.round(res.ms)} ms`);
   // Chaque objet a été scanné au moins une fois : aucun « jamais localisé ».

@@ -16,6 +16,7 @@ function formatters(timeZone) {
       parts: new Intl.DateTimeFormat('fr-FR', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric' }),
       date: new Intl.DateTimeFormat('fr-FR', { timeZone, day: 'numeric', month: 'short', year: 'numeric' }),
       time: new Intl.DateTimeFormat('fr-FR', { timeZone, hour: '2-digit', minute: '2-digit' }),
+      seconds: new Intl.DateTimeFormat('fr-FR', { timeZone, hour: '2-digit', minute: '2-digit', second: '2-digit' }),
     };
     cache.set(key, f);
   }
@@ -39,12 +40,32 @@ function previousDay({ year, month, day }) {
   return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
 }
 
+/** L'instant iso tombe-t-il le même jour calendaire que now (dans le fuseau) ? Filtre « Aujourd'hui ». */
+export function isSameDay(iso, now, timeZone = undefined) {
+  const at = Date.parse(iso);
+  return Number.isFinite(at) && sameDay(calendarDay(at, timeZone), calendarDay(now, timeZone));
+}
+
 /** « 12 nov. 2026 à 09:48 ». Horodatage illisible : « date inconnue ». */
 export function formatDateTime(iso, timeZone) {
   const at = Date.parse(iso);
   if (!Number.isFinite(at)) return 'date inconnue';
   const f = formatters(timeZone);
   return `${f.date.format(at)} à ${f.time.format(at)}`;
+}
+
+/** « 14:32:05 » (heure aux secondes : distinguer deux puces scannées dans la même minute). */
+export function formatTimeSeconds(iso, timeZone) {
+  const at = Date.parse(iso);
+  return Number.isFinite(at) ? formatters(timeZone).seconds.format(at) : 'heure inconnue';
+}
+
+/** « 12 nov. 2026 à 14:32:05 » (infobulle des puces scannées). */
+export function formatDateTimeSeconds(iso, timeZone) {
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return 'date inconnue';
+  const f = formatters(timeZone);
+  return `${f.date.format(at)} à ${f.seconds.format(at)}`;
 }
 
 /**

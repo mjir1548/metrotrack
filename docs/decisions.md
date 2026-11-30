@@ -479,3 +479,28 @@ Les décisions qui touchent au contrat boîtier ↔ serveur doivent aussi être 
 - **Port** : 8443 s'il est libre au premier lancement, sinon 8444 à 8449, sinon un port libre attribué par le système ; écrit une fois pour toutes dans `config.json`.
 - **Certificats** : CA 10 ans, certificat serveur 825 jours, renouvelé par la même CA 30 jours avant l'expiration (au lancement). La CA n'est ajoutée à aucun magasin.
 - **Exécutable unique (`--sea`)** : un point d'entrée `tools/sea-entree.mjs` joue lanceur ou serveur selon les arguments. Non exécuté (Smart App Control) : son fonctionnement réel (système de fichiers virtuel, migrations) reste à vérifier en U9.
+
+### Compléments D-027 (retours du testeur et de la revue UX sur U8, 2026-11-29 ; choix du développeur, à valider)
+- **Structure du paquet** : le haut du dossier livré ne contient plus que « Installer MetroTrack », `LISEZMOI.txt` et `app\`. `MetroTrack.exe`, l'icône (`app\icone.ico`) et un relais `app\installer.mjs` sont rangés dans `app\`. Le dossier installé est une copie du paquet : ses raccourcis visent `app\MetroTrack.exe`. Une installation au premier format (exécutable à la racine) est mise à jour sans refus.
+- **Raccourci du paquet** :
+  - chemin relatif `.\app\MetroTrack.exe` ;
+  - arguments sans chemin relatif : un code `-e` fixe charge `installer.mjs` à côté de `process.execPath`, ce qui le rend indépendant du dossier de travail. Le comportement exact de l'Explorateur avec la cible dans `app\` n'a pas pu être observé depuis l'environnement de développement (le lancement de raccourcis par programme y est refusé) : **à vérifier au double-clic** ;
+  - icône d'installation de Windows (`%SystemRoot%\System32\msiexec.exe`), car un `.lnk` n'accepte pas de chemin d'icône relatif (vérifié).
+- **Zip** : écrit en JavaScript pur (`node:zlib`), sans dossier racine, séparateurs « / ». Compress-Archive est abandonné.
+- **Désinstallation différée** : la boîte de fin s'affiche d'abord. Ensuite, un `cmd.exe` détaché renomme le dossier du programme (s'il porte encore la marque de désinstallation), puis supprime le dossier renommé et s'arrête dès que c'est fait. Le dossier du programme n'est jamais laissé à moitié vidé, et une réinstallation faite entre-temps n'est jamais effacée. Le menu Démarrer reçoit un sous-dossier « MetroTrack » pour « Désinstaller MetroTrack ».
+- **Remplacement prudent** : l'installateur vide le dossier du programme seulement si sa racine et son `app\` ne contiennent que des noms connus de MetroTrack (installation complète, ancien format, reste partiel ou dossier vide). Un verrou de fichier empêche deux installations simultanées.
+- **Certificat** :
+  - le renouvellement reprend la clé privée du serveur (comme `certbot --reuse-key`) ; seul le certificat change ;
+  - le lanceur reconnaît le serveur à sa clé publique (empreinte SPKI, celle qu'épingle la fenêtre) et non plus au certificat exact ;
+  - un serveur en marche recharge le certificat renouvelé dans l'heure (`setSecureContext`, mêmes options TLS).
+  - Alternative écartée : reconnaître le serveur par sa CA, ce qui obligeait à épingler dans Edge l'empreinte du certificat servi, plus complexe.
+- **Code d'installation** : le fichier n'est écrit qu'une fois l'écoute obtenue. Un second serveur qui perd la course ne l'écrase plus.
+- **Base plus récente que le programme** (`user_version` au-delà de la dernière migration) : ouverture refusée, avec un message clair, sans rien modifier.
+
+## D-028 — Inventaire : tri, filtres, numéros de puce masqués
+
+- **Date** : 2026-11-30 · **Statut** : Proposée (demande de l'humain, à valider)
+- **Tri** : en-têtes-liens `?tri=objet|emplacement|depuis&ordre=asc|desc` (sans JS) ; premier clic dans l'ordre naturel (A→Z, le plus récent d'abord), second clic inverse. Emplacement : postes nommés, puis « lecteur non affecté », « poste supprimé », « jamais localisé », toujours en fin. Sans paramètre : ordre alphabétique, ou pertinence pendant une recherche.
+- **Filtres** (sous 640 px : empilés ; pas de bloc replié, une aide ouverte par défaut étant exclue par les tests d'aide) : `?poste=<id>|non-affecte|jamais`, `?arrivee=aujourdhui|7j|plus-7j|plus-30j` (heure d'arrivée, D-016), `?puce=avec|sans`. Listes rattachées au formulaire de recherche (bouton « Filtrer » sans JS) ; avec `app.js`, mise à jour sans rechargement via `/api/recherche?tout=1` (mêmes paramètres, `sur` = nombre avant filtres). Valeur inconnue ignorée, jamais d'erreur.
+- **Numéros de puce** : plus affichés dans les listes, la frise, les modifications ni les pages de puces ; repliés dans « Détails techniques » (fiche objet, association d'une puce). La recherche par numéro marche toujours ; la palette Ctrl K reprend le numéro tapé. Deux puces inconnues au même poste dans la même minute sont distinguées par l'heure aux secondes. Numéro de lecteur : seulement sur la page du lecteur.
+- **Alternatives écartées** : tri côté navigateur seulement (rien sans JS) ; afficher l'UID en petit (sans intérêt pour l'utilisateur, minimisation).

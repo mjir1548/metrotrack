@@ -182,10 +182,11 @@ test('une puce inconnue scannée apparaît avec son poste, l\'heure et le nombre
   assert.ok(res.body.includes('2 nouvelles puces'));
   const [loose, fresh] = chipRows(res.body);
   const last = (uid) => db.prepare('SELECT received_at FROM scans WHERE uid_nfc = ? ORDER BY id DESC LIMIT 1').get(uid).received_at;
-  // Étape U5 : « Nouvelle puce · Atelier », scans regroupés (« 2 scans · dernier il y a … »), numéro en petit.
+  // Étape U5 : « Nouvelle puce · Atelier », scans regroupés (« 2 scans · dernier il y a … »). Le
+  // numéro de puce n'est plus affiché (sans intérêt pour l'utilisateur).
   assert.ok(fresh.includes('<p class="encart-texte">Nouvelle puce · <strong>Atelier</strong></p>'));
   assert.ok(fresh.includes(`<p class="encart-meta"><span data-scans>2 scans · dernier </span><time datetime="${last(NEW)}"`));
-  assert.ok(fresh.includes(`<span class="puce-numero">N°&nbsp;<span class="uid">${grouped(NEW)}</span></span>`));
+  assert.ok(!fresh.includes(grouped(NEW)));
   assert.ok(fresh.includes(`<a class="bouton bouton-petit puce-creer" href="/chips/${NEW}/new"><svg class="ic" aria-hidden="true"><use href="#i-ajouter"></use></svg>Créer une fiche</a>`));
   assert.ok(fresh.includes(`<a class="bouton bouton-secondaire bouton-petit" href="/chips/${NEW}/associate"><svg class="ic" aria-hidden="true"><use href="#i-associer"></use></svg>Associer à une fiche existante</a>`));
   // Création rapide : construite par app.js (sans script, le lien « Créer une fiche » reste).
@@ -307,8 +308,10 @@ test('« Créer une fiche » : formulaire de l\'étape 5 avec l\'UID en lecture 
   const res = await page(`/chips/${NEW}/new`);
   assert.equal(res.status, 200);
   assert.ok(res.body.includes(`<form class="formulaire-page" method="post" action="/chips/${NEW}/new">`));
-  assert.ok(res.body.includes(`<p class="puce-lecture"><svg class="ic" aria-hidden="true"><use href="#i-puce"></use></svg><span class="uid">${grouped(NEW)}</span></p>`));
-  assert.ok(res.body.includes('Dernier scan : Atelier, <time'));
+  // Puce : où et quand elle a été scannée, sans numéro (ni « Détails techniques » sur ce formulaire).
+  assert.ok(res.body.includes('<p class="puce-lecture"><svg class="ic" aria-hidden="true"><use href="#i-puce"></use></svg>Scannée au poste Atelier, <time'));
+  assert.ok(!res.body.includes(grouped(NEW)));
+  assert.ok(!res.body.includes('Détails techniques'));
   assert.ok(res.body.includes('name="name"') && res.body.includes('name="notes"') && res.body.includes('name="prop_key"'));
   assert.ok(res.body.includes('value="lignes"'));
   assert.ok(!/name="uid/.test(res.body));
@@ -316,7 +319,7 @@ test('« Créer une fiche » : formulaire de l\'étape 5 avec l\'UID en lecture 
   // Étape U4 : le nombre de puces inconnues peut suivre le libellé.
   assert.match(res.body, /<li><a href="\/chips" aria-current="true">Puces inconnues(?: <span class="nombre-pastille nombre-pastille--nav" id="nav-puces">[\s\S]*?<\/span><\/span>)?<\/a><\/li>/);
   // Lecteur non affecté : lien vers le lecteur.
-  assert.ok((await page(`/chips/${LOOSE}/new`)).body.includes('Dernier scan : <a class="lien-simple" href="/readers/2">lecteur non affecté</a>'));
+  assert.ok((await page(`/chips/${LOOSE}/new`)).body.includes('Scannée par un <a class="lien-simple" href="/readers/2">lecteur non affecté</a>'));
 });
 
 test('« Créer une fiche » : saisie invalide (400) et « Ajouter des lignes » (200) réaffichent le formulaire de la puce, sans écriture', async () => {
@@ -325,7 +328,7 @@ test('« Créer une fiche » : saisie invalide (400) et « Ajouter des lignes »
   assert.equal(invalid.status, 400);
   assert.ok(invalid.body.includes('Le nom est obligatoire.'));
   assert.ok(invalid.body.includes(`action="/chips/${NEW}/new"`));
-  assert.ok(invalid.body.includes(`<span class="uid">${grouped(NEW)}</span>`));
+  assert.ok(!invalid.body.includes(grouped(NEW)), 'numéro de puce non affiché');
   const more = await post(`/chips/${NEW}/new`, [['name', 'Étuve'], ['action', 'lignes']]);
   assert.equal(more.status, 200);
   assert.ok(more.body.includes('value="Étuve"'));
@@ -352,7 +355,11 @@ test('« Créer une fiche » : 303 vers la fiche, localisée tout de suite au po
   assert.ok(sheet.body.includes(`<span class="uid">${grouped(NEW)}</span>`));
   // Étape U3 : création en bas de la frise ; la puce figure dans la carte Identification.
   assert.ok(sheet.body.includes('<p class="frise-lieu">Fiche créée par alice</p>'));
-  assert.ok(sheet.body.includes(`<p class="numero-puce"><span class="etiquette">Numéro de puce</span><span class="numero-puce-droite"><span class="uid">${grouped(NEW)}</span> <a class="lien-simple" href="/items/${id}/puce">Changer</a></span></p>`));
+  assert.ok(sheet.body.includes(`<p class="numero-puce"><span>Une puce est attribuée à cet objet.</span><a class="lien-simple" href="/items/${id}/puce">Changer</a></p>`));
+  assert.ok(sheet.body.includes(`<details class="details-techniques">
+<summary>Détails techniques</summary>
+<dl>
+<div><dt>Numéro de puce</dt><dd><span class="uid">${grouped(NEW)}</span></dd></div>`));
   assert.deepEqual(listedUids((await page('/chips')).body), [LOOSE]);
   assert.equal(scansDump(), scans);
   assert.ok(logs.includes(`fiche ${id} créée par alice avec la puce ${NEW}`));
@@ -391,9 +398,9 @@ test('confirmation sans puce existante : confirmation simple, bouton principal �
   assert.equal(res.status, 200);
   assert.ok(res.body.includes('<h1>Associer la puce</h1>'));
   assert.ok(res.body.includes('<div class="panneau panneau-info">'));
-  // Étape U5 : une phrase, sans numéro (il figure une fois, en petit, sous le titre).
+  // Étape U5 : une phrase, sans numéro de puce (ni dans la phrase, ni sous le titre).
   assert.ok(res.body.includes('<p>La puce sera donnée à «&nbsp;<strong class="nom-confirme">Oscilloscope</strong>&nbsp;». L\'objet sera localisé là où la puce a été scannée'));
-  assert.equal(res.body.split(`<span class="uid">${grouped(LOOSE)}</span>`).length - 1, 1);
+  assert.ok(!res.body.includes(grouped(LOOSE)));
   assert.ok(res.body.includes('<input type="hidden" name="previous" value="">'));
   assert.ok(res.body.includes(`<form method="post" action="/chips/${LOOSE}/associate/2">`));
   assert.ok(res.body.includes('<button class="bouton" type="submit">Associer la puce</button>'));
@@ -412,7 +419,7 @@ test('association à une fiche sans puce : 303, localisée au dernier scan, hist
   const sheet = await page(res.headers.location);
   assert.ok(sheet.body.includes('Puce associée : l&#39;emplacement de la fiche suit désormais cette puce.'));
   assert.ok(sheet.body.includes('<span class="etat etat-inconnue">lecteur non affecté</span>'));
-  assert.ok(sheet.body.includes(`<p class="modification-quoi">Puce associée : <span class="uid">${grouped(LOOSE)}</span></p>`));
+  assert.ok(sheet.body.includes('<p class="modification-quoi">Puce associée</p>'));
   assert.ok(!sheet.body.includes('Donner une puce'));
   assert.deepEqual(listedUids((await page('/chips')).body), []);
   assert.equal(scansDump(), scans);
@@ -427,7 +434,7 @@ test('confirmation avec une puce existante : avertissement (ancien UID, détache
   // Étape U5 : deux phrases sans jargon, aucun numéro de puce dans l'avertissement.
   assert.ok(res.body.includes('<p><strong>«&nbsp;<span class="nom-confirme">Multimètre</span>&nbsp;» a déjà une puce.</strong> La nouvelle la remplacera, et l\'ancienne redeviendra une puce inconnue.</p>\n<p>L\'objet sera localisé à Labo, où la puce a été scannée <time'));
   assert.ok(!res.body.includes(`<span class="uid">${grouped(OLD)}</span>`));
-  assert.equal(res.body.split(`<span class="uid">${grouped(NEVER)}</span>`).length - 1, 1);
+  assert.ok(!res.body.includes(grouped(NEVER)));
   assert.ok(res.body.includes(`<input type="hidden" name="previous" value="${OLD}">`));
   assert.ok(res.body.includes('<button class="bouton bouton-danger" type="submit">Remplacer la puce</button>'));
 });
@@ -452,7 +459,7 @@ test('remplacement : ancienne puce détachée et tracée, de retour dans la list
   const sheet = await page(res.headers.location);
   assert.ok(sheet.body.includes('Puce remplacée'));
   assert.ok(sheet.body.includes('<use href="#i-poste"></use></svg><a class="lien-simple lien-discret" href="/stations/2"><span class="etat etat-poste">Labo</span></a></p>'));
-  assert.ok(sheet.body.includes(`<p class="modification-quoi">Puce remplacée : <span class="uid">${grouped(NEVER)}</span> (remplace <span class="uid">${grouped(OLD)}</span>)</p>`));
+  assert.ok(sheet.body.includes('<p class="modification-quoi">Puce remplacée</p>'));
   assert.ok(logs.includes(`puce ${NEVER} associée à la fiche 1 par alice (remplace ${OLD})`));
   // L'ancienne puce a des scans : elle redevient une puce inconnue.
   const list = await page('/chips');

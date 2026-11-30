@@ -197,11 +197,11 @@ test('nom vidé : le lecteur est de nouveau désigné par son poste ; remplaceme
   // les lecteurs en service (le désactivé est rangé en bas de la liste des lecteurs).
   const listBody = (await page('/readers')).body;
   for (const id of [1, 2]) {
-    assert.ok(listBody.includes(`<a class="lien-objet" href="/readers/${id}">Boîtier établi gauche</a> <span class="numero-secondaire">N°&nbsp;boîtier&nbsp;<span class="numero-boitier">${id}</span></span>`), `/readers : ${id}`);
+    assert.ok(listBody.includes(`<a class="lien-objet" href="/readers/${id}">Boîtier établi gauche</a></td>`), `/readers : ${id}`);
   }
   assert.ok(listBody.includes('<summary>Lecteurs désactivés (1)</summary>'));
   const stationBody = (await page('/stations/1')).body;
-  assert.ok(stationBody.includes('<a class="lien-objet" href="/readers/2">Boîtier établi gauche</a> <span class="numero-secondaire">N°&nbsp;2</span>'));
+  assert.ok(stationBody.includes('<a class="lien-objet" href="/readers/2">Boîtier établi gauche</a></p>'));
   assert.ok(!stationBody.includes('href="/readers/1"'));
   for (const body of [listBody, stationBody]) assert.ok(!/lecteur n°/i.test(body));
   // Le lecteur désactivé reste renommable.

@@ -450,7 +450,7 @@ test('liste et fiche du lecteur : poste, état, dernier scan, derniers scans ave
   const list = await page('/readers');
   // Étape U1 : la colonne « Dernier compteur » n'est plus affichée (terme technique).
   // Étape U6 : nom, puis N° boîtier en secondaire ; état en mots (« fonctionne », « en attente du premier scan »).
-  assert.match(list.body, /<a class="lien-objet" href="\/readers\/2">Lecteur · Banc 2<\/a> <span class="numero-secondaire">N°&nbsp;boîtier&nbsp;<span class="numero-boitier">2<\/span><\/span><\/td>\n<td data-label="Poste"><a class="lien-simple" href="\/stations\/\d+">Banc 2<\/a><\/td>\n<td data-label="État"><span class="etat-lecteur etat-lecteur--ok"><svg class="ic" aria-hidden="true"><use href="#i-valide"><\/use><\/svg>fonctionne<\/span> <span class="texte-doux">· <time [^>]*>à l&#39;instant<\/time><\/span><\/td>/);
+  assert.match(list.body, /<a class="lien-objet" href="\/readers\/2">Lecteur · Banc 2<\/a><\/td>\n<td data-label="Poste"><a class="lien-simple" href="\/stations\/\d+">Banc 2<\/a><\/td>\n<td data-label="État"><span class="etat-lecteur etat-lecteur--ok"><svg class="ic" aria-hidden="true"><use href="#i-valide"><\/use><\/svg>fonctionne<\/span> <span class="texte-doux">· <time [^>]*>à l&#39;instant<\/time><\/span><\/td>/);
   assert.ok(!list.body.includes('ompteur'));
   assert.match(list.body, /href="\/readers\/1">Lecteur · Atelier<\/a>[\s\S]*?en attente du premier scan<\/span><\/td>/);
   assertSafePage(list.body, 'liste des lecteurs');
@@ -599,7 +599,7 @@ test('lecteur non affecté : création sans poste ; un scan donne « lecteur non
   const sheet = await page('/items/1');
   assert.ok(sheet.body.includes('<a class="lien-etat" href="/readers/4"><span class="etat etat-inconnue">'));
   const readers = await page('/readers');
-  assert.match(readers.body, /href="\/readers\/4">Lecteur n° 4<\/a> <span class="numero-secondaire">N°&nbsp;boîtier&nbsp;<span class="numero-boitier">4<\/span><\/span><\/td>\n<td data-label="Poste"><span class="texte-doux">pas de poste<\/span>/);
+  assert.match(readers.body, /href="\/readers\/4">Lecteur n° 4<\/a><\/td>\n<td data-label="Poste"><span class="texte-doux">pas de poste<\/span>/);
   // Champ « station » forgé : refusé, aucun lecteur créé.
   const before = snapshot();
   for (const station of ['abc', '999', '-1']) {

@@ -223,9 +223,9 @@ test('recherche : q répété → seule la première valeur compte ; q vide ou a
   assert.ok(twice.body.includes('1 résultat pour «&nbsp;Objet témoin&nbsp;» · <a href="/inventaire">Effacer</a>'));
   const firstEmpty = await page('/inventaire?q=&q=zzz');
   const all = await page('/inventaire');
-  const count = /<p class="resultats">(\d+) objets<\/p>/.exec(all.body)[1];
+  const count = /<p class="resultats" role="status">(\d+) objets<\/p>/.exec(all.body)[1];
   for (const res of [firstEmpty, all, await page('/inventaire?q'), await page('/inventaire?x=1')]) {
-    assert.ok(res.body.includes(`<p class="resultats">${count} objets</p>`));
+    assert.ok(res.body.includes(`<p class="resultats" role="status">${count} objets</p>`));
     assert.ok(!withoutHelp(res.body).includes('Effacer'));
   }
 });
@@ -253,8 +253,8 @@ test('recherche par HTTP : contrôles C1 (NEL) et bidi retirés de la saisie ; s
   assert.ok(nel.body.includes('value="témoin"'));
   const only = await page('/inventaire?q=%00%C2%85%E2%80%AE%E2%81%A6%7F%20');
   const all = await page('/inventaire');
-  const count = /<p class="resultats">(\d+) objets<\/p>/.exec(all.body)[1];
-  assert.ok(only.body.includes(`<p class="resultats">${count} objets</p>`));
+  const count = /<p class="resultats" role="status">(\d+) objets<\/p>/.exec(all.body)[1];
+  assert.ok(only.body.includes(`<p class="resultats" role="status">${count} objets</p>`));
   assert.ok(!withoutHelp(only.body).includes('Effacer'));
   assert.ok(only.body.includes('id="q" name="q" type="search" value=""'));
 });

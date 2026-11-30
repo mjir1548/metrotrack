@@ -7,8 +7,10 @@
 // Aide « Comment ça marche ? » sous le titre des pages : texte constant, dans server/aide.js.
 
 import { html } from './html.js';
-import { formatAge, formatDateTime, formatSince, formatDay, formatDayParts, formatLongDay } from './dates.js';
-import { MAX_QUERY_CHARS } from './inventory.js';
+import {
+  formatAge, formatDateTime, formatDateTimeSeconds, formatTimeSeconds, formatSince, formatDay, formatDayParts, formatLongDay,
+} from './dates.js';
+import { MAX_QUERY_CHARS, SORT_NATURAL_ORDER, NO_TYPE, inventoryParams, hasFilters, fold } from './inventory.js';
 import {
   MAX_NAME_CHARS, MAX_NOTES_CHARS, MAX_PROPERTIES, MAX_PROPERTY_KEY_CHARS, MAX_PROPERTY_VALUE_CHARS,
 } from './items.js';
@@ -293,11 +295,26 @@ function chipCode(uid) {
   return html`<span class="uid">${chipNumber(uid)}</span>`;
 }
 
+/**
+ * Section repliée « Détails techniques » : informations utiles au dépannage seulement (numéro de
+ * puce, numéro de fiche), hors de l'affichage principal. rows : [[libellé, valeur (texte ou
+ * fragment html)]], tous échappés par le gabarit.
+ */
+function technicalDetails(rows) {
+  return html`<details class="details-techniques">
+<summary>Détails techniques</summary>
+<dl>
+${rows.map(([label, value]) => html`<div><dt>${label}</dt><dd>${value}</dd></div>
+`)}</dl>
+</details>`;
+}
+
 // Emplacement d'une ligne (liste ou fiche) : libellé et état pour la pastille.
 function locationOf(row) {
   if (row.at === null) return { label: 'jamais localisé', state: 'jamais' };
   if (row.station_id === null) return { label: 'lecteur non affecté', state: 'inconnue' };
-  return { label: row.station_name, state: 'poste' };
+  // Poste supprimé (nom introuvable) : libellé de repli, comme le tri et l'API.
+  return { label: row.station_name ?? 'poste supprimé', state: 'poste' };
 }
 
 // Pastille d'emplacement. Scan sur un lecteur non affecté : la pastille mène à la fiche du
@@ -349,6 +366,7 @@ export function searchResult(row, now, { compact = false, withChip = false } = {
     if (!compact) arrival.par = row.arrival_source === 'manual' ? 'correction' : 'scan';
   }
   const result = { id: row.id, nom: row.name, emplacement: place, arrivee: arrival };
+  if (compact && typeof row.type === 'string') result.type = row.type;
   // withChip : page « Associer la puce », qui dit si chaque fiche a déjà une puce (étape U5 : un
   // booléen, sans le numéro, qui n'aide pas à choisir).
   if (withChip) result.puce = row.uid_nfc !== null;
@@ -385,33 +403,159 @@ function createItemLink(query) {
   return html`<a class="bouton bouton-secondaire" href="/items/new?nom=${encodeURIComponent(query)}">${icon('ajouter')}Créer la fiche «&nbsp;${query}&nbsp;»</a>`;
 }
 
+// Colonnes triables de l'inventaire : [paramètre ?tri=, libellé]. SORT_HINTS : ce que fera le
+// clic (infobulle, et texte caché pour les lecteurs d'écran). Mêmes textes dans app.js.
+// La colonne « Type » n'est affichée que s'il existe des types (inventoryColumns).
+const INVENTORY_COLUMNS = [['objet', 'Objet'], ['type', 'Type'], ['emplacement', 'Emplacement'], ['depuis', 'Depuis']];
+const inventoryColumns = (withType) => INVENTORY_COLUMNS.filter(([key]) => withType || key !== 'type');
+const SORT_HINTS = {
+  objet: { asc: 'Trier de A à Z', desc: 'Trier de Z à A' },
+  type: { asc: 'Trier de A à Z', desc: 'Trier de Z à A' },
+  emplacement: { asc: 'Trier de A à Z', desc: 'Trier de Z à A' },
+  depuis: { asc: 'Trier du plus ancien au plus récent', desc: 'Trier du plus récent au plus ancien' },
+};
+
+/**
+ * En-têtes triables de l'inventaire : chacun est un vrai lien (marche sans script), qui garde la
+ * recherche et les filtres en cours. Premier clic : ordre naturel de la colonne ; clic sur la
+ * colonne active : ordre inverse. Indicateur : sur la colonne active (aria-sort), le chevron pivoté
+ * vers le haut (croissant) ou le bas (décroissant) ; sur les autres, le symbole neutre « tri »
+ * (chevrons haut et bas, couleur secondaire), qui montre qu'elles sont cliquables sans ressembler à
+ * un tri. Décoratifs (aria-hidden) : le sens est dit par aria-sort et le texte.
+ * Sans tri choisi et sans recherche, la liste est par nom de A à Z : l'en-tête « Objet » est alors
+ * marqué actif ; pendant une recherche (pertinence), aucun.
+ * SÉCURITÉ : sort et filters viennent de parseSort et parseFilters (valeurs de listes fixes ou
+ * numéros de postes existants) ; la saisie n'entre dans l'adresse que comme valeur encodée par
+ * URLSearchParams, puis échappée par le gabarit.
+ */
+function inventoryHeaders(query, filters, sort, withType) {
+  const active = sort ?? (query === '' ? { key: 'objet', order: 'asc' } : null);
+  return inventoryColumns(withType).map(([key, label]) => {
+    const isActive = active !== null && active.key === key;
+    const next = isActive ? (active.order === 'asc' ? 'desc' : 'asc') : SORT_NATURAL_ORDER[key];
+    const params = inventoryParams({ query, filters, sort: { key, order: next } });
+    const ariaSort = isActive ? html` aria-sort="${active.order === 'asc' ? 'ascending' : 'descending'}"` : null;
+    const direction = isActive ? active.order : 'aucun';
+    return html`<th scope="col"${ariaSort}><a class="tri" href="/inventaire?${params.toString()}" title="${SORT_HINTS[key][next]}">${label}<span class="visuellement-cache">, ${SORT_HINTS[key][next].toLowerCase()}</span><span class="tri-icone tri-icone--${direction}">${icon(isActive ? 'chevron' : 'tri')}</span></a></th>`;
+  });
+}
+
+/** Adresse de la page Inventaire avec ces paramètres (inventory.js, inventoryParams). */
+function inventoryHref(parts) {
+  const text = inventoryParams(parts).toString();
+  return text === '' ? '/inventaire' : `/inventaire?${text}`;
+}
+
+/**
+ * Compteur de la liste, même règle que app.js (inventoryCount) : accordé sur le nombre affiché
+ * (0 et 1 au singulier), séparateur de milliers ; « sur M » quand un filtre est actif.
+ * « 3 objets », « 1 objet sur 25 », « 3 résultats sur 12 pour « fluke » » (la fin est ajoutée
+ * par l'appelant).
+ */
+function inventoryCount(shown, total, searching, filtered) {
+  const noun = searching ? (shown > 1 ? 'résultats' : 'résultat') : (shown > 1 ? 'objets' : 'objet');
+  return `${thousands(shown)} ${noun}${filtered ? ` sur ${thousands(total)}` : ''}`;
+}
+
+// Choix des filtres « Depuis » et « Puce » : [valeur de ARRIVAL_FILTERS / CHIP_FILTERS, libellé].
+const ARRIVAL_CHOICES = [['aujourdhui', 'Aujourd\'hui'], ['7j', 'Moins de 7 jours'], ['plus-7j', 'Plus de 7 jours'], ['plus-30j', 'Plus de 30 jours']];
+const CHIP_CHOICES = [['avec', 'Avec puce'], ['sans', 'Sans puce']];
+
+/** <option> d'une liste de filtre, cochée si c'est la valeur active. */
+function filterOption(value, label, current) {
+  return html`<option value="${value}"${current !== null && String(current) === value ? html` selected` : null}>${label}</option>`;
+}
+
+/**
+ * Barre de filtres : trois listes rattachées au formulaire de recherche (attribut form) : un seul
+ * envoi GET porte la recherche, les filtres et le tri, sans script (bouton « Filtrer »). Avec
+ * app.js, le bouton est masqué et chaque changement de liste met la liste à jour sans recharger
+ * la page (le focus reste sur la liste déroulante).
+ * unassigned : proposer « Lecteur non affecté » (des fiches sont dans ce cas) ; types : types
+ * existants (liste « Type » affichée seulement s'il y en a).
+ */
+function inventoryFilters(filters, stations, unassigned, types) {
+  return html`<div class="filtres" role="group" aria-label="Filtres">
+<div class="filtre">
+<label for="filtre-poste">Emplacement</label>
+<select id="filtre-poste" name="poste" form="recherche-inventaire">
+<option value="">Tous les emplacements</option>
+${stations.map((station) => filterOption(String(station.id), station.name, filters.station))}${unassigned ? filterOption('non-affecte', 'Lecteur non affecté', filters.station) : null}${filterOption('jamais', 'Jamais localisé', filters.station)}
+</select>
+</div>
+<div class="filtre">
+<label for="filtre-arrivee">Depuis</label>
+<select id="filtre-arrivee" name="arrivee" form="recherche-inventaire">
+<option value="">Toutes les dates</option>
+${ARRIVAL_CHOICES.map(([value, label]) => filterOption(value, label, filters.arrival))}
+</select>
+</div>
+<div class="filtre">
+<label for="filtre-puce">Puce</label>
+<select id="filtre-puce" name="puce" form="recherche-inventaire">
+<option value="">Avec ou sans puce</option>
+${CHIP_CHOICES.map(([value, label]) => filterOption(value, label, filters.chip))}
+</select>
+</div>
+${types.length === 0 ? null : html`<div class="filtre">
+<label for="filtre-type">Type</label>
+<select id="filtre-type" name="type" form="recherche-inventaire">
+<option value="">Tous les types</option>
+${types.map((type) => filterOption(type, type, filters.type ?? null))}${filterOption(NO_TYPE, 'Sans type', filters.type ?? null)}
+</select>
+</div>
+`}<button class="bouton bouton-secondaire filtres-appliquer" type="submit" form="recherche-inventaire">Filtrer</button>
+</div>
+`;
+}
+
+const NO_FILTERS = { station: null, arrival: null, chip: null, type: null };
+
 /**
  * Liste de l'inventaire.
- * @param {{query: string, items: object[], now: number, notice?: string|null}} data
+ * @param {{query: string, items: object[], total?: number, filters?: object, stations?: object[],
+ *   unassigned?: boolean, sort?: {key: string, order: string}|null, now: number,
+ *   notice?: string|null}} data
+ *   items : fiches affichées (après filtres) ; total : nombre avant filtres ;
+ *   filters : inventory.js, parseFilters ; stations : postes proposés dans le filtre ;
+ *   unassigned : proposer le filtre « Lecteur non affecté » ;
+ *   sort : tri choisi (inventory.js, parseSort), null pour l'ordre par défaut ;
  *   notice : code ?ok= reçu (seuls les codes connus affichent un message)
  */
-export function inventoryPage(user, { query, items, now, notice = null }) {
+export function inventoryPage(user, { query, items, total = items.length, filters = NO_FILTERS, stations = [], types = [], unassigned = false, sort = null, now, notice = null }) {
+  const withType = types.length > 0;
   const searching = query !== '';
+  const filtered = hasFilters(filters);
+  // Liens qui gardent tout le reste : « Effacer » (la recherche), « Effacer les filtres ».
+  const clearSearch = inventoryHref({ filters, sort });
+  const clearFilters = html`<a href="${inventoryHref({ query, sort })}">Effacer les filtres</a>`;
+  const count = inventoryCount(items.length, total, searching, filtered);
+  // Compteur : zone annoncée (role="status"), mise à jour par app.js pendant la frappe et au
+  // changement de filtre.
   const summary = searching
-    ? html`<p class="resultats" role="status">${plural(items.length, 'résultat', 'résultats')} pour «&nbsp;${query}&nbsp;» · <a href="/inventaire">Effacer</a></p>`
-    : html`<p class="resultats">${plural(items.length, 'objet', 'objets')}</p>`;
+    ? html`<p class="resultats" role="status">${count} pour «&nbsp;${query}&nbsp;» · <a href="${clearSearch}">Effacer</a>${filtered ? html` · ${clearFilters}` : null}</p>`
+    : html`<p class="resultats" role="status">${count}${filtered ? html` · ${clearFilters}` : null}</p>`;
 
   let body;
-  if (items.length === 0 && !searching) {
+  if (total === 0 && !searching) {
     body = emptyState('objet', html`<p>Aucun objet dans l'inventaire pour le moment.</p>
 <p class="texte-doux">Créez la première fiche avec le bouton «&nbsp;Nouvelle fiche&nbsp;».</p>`);
-  } else if (items.length === 0) {
+  } else if (total === 0) {
     body = emptyState('recherche', html`<p>Aucun objet ne correspond à «&nbsp;${query}&nbsp;».</p>
-<p class="texte-doux">Essayez un autre mot du nom ou d'une propriété, ou quelques caractères du numéro de sa puce.</p>
+<p class="texte-doux">Essayez un autre mot du nom ou d'une propriété (marque, numéro de série…).</p>
 ${createItemLink(query)}`);
+  } else if (items.length === 0) {
+    body = emptyState('recherche', html`<p>Aucun objet ne correspond à ces filtres.</p>
+<a class="bouton bouton-secondaire" href="${inventoryHref({ query, sort })}">Effacer les filtres</a>`);
   } else {
     body = html`<div class="panneau-tableau">
-<table class="tableau tableau-inventaire">
-<thead><tr><th scope="col">Objet</th><th scope="col">Emplacement</th><th scope="col">Depuis</th></tr></thead>
+<table class="tableau tableau-inventaire${withType ? ' tableau-inventaire--type' : ''}">
+<thead><tr>${inventoryHeaders(query, filters, sort, withType)}</tr></thead>
 <tbody>
 ${items.map((item) => html`<tr>
 <td class="cellule-objet"><a class="lien-objet" href="/items/${item.id}">${item.name}</a></td>
-<td data-label="Emplacement">${locationBadge(item)}</td>
+${withType ? html`<td data-label="Type">${item.type ?? html`<span class="texte-doux">—</span>`}</td>
+` : null}<td data-label="Emplacement">${locationBadge(item)}</td>
 <td data-label="Depuis">${item.at === null ? html`<span class="texte-doux">—</span>` : arrivalTag(item, now)}</td>
 </tr>
 `)}</tbody>
@@ -419,23 +563,29 @@ ${items.map((item) => html`<tr>
 </div>`;
   }
 
+  // Tri choisi : gardé par une nouvelle recherche (champs cachés, après l'indice du raccourci :
+  // la feuille de style masque l'indice par « input + .raccourci »).
+  const sortFields = sort === null ? null : html`<input type="hidden" name="tri" value="${sort.key}"><input type="hidden" name="ordre" value="${sort.order}">
+`;
   return appLayout(user, 'Inventaire', html`${noticeFor(LIST_NOTICES, notice)}<div class="entete-page entete-actions">
 <h1>Inventaire</h1>
 <div class="actions-page">
 <a class="bouton" href="/items/new">${icon('ajouter')}Nouvelle fiche</a>
 </div>
 </div>
-${AIDE.inventaire}<form class="recherche recherche--direct" method="get" action="/inventaire" role="search">
+${AIDE.inventaire}<div class="outils-inventaire">
+<form class="recherche recherche--direct" method="get" action="/inventaire" role="search" id="recherche-inventaire">
 ${icon('recherche')}
-<label class="visuellement-cache" for="q">Rechercher un objet par nom, propriété ou numéro de puce</label>
-<input id="q" name="q" type="search" value="${query}" maxlength="${MAX_QUERY_CHARS}" placeholder="Nom, n° de série, numéro de puce…" autocomplete="off" spellcheck="false" aria-controls="inventaire-resultats">
+<label class="visuellement-cache" for="q">Rechercher un objet par nom ou propriété (marque, n° de série…)</label>
+<input id="q" name="q" type="search" value="${query}" maxlength="${MAX_QUERY_CHARS}" placeholder="Nom, marque, n° de série…" autocomplete="off" spellcheck="false" aria-controls="inventaire-resultats">
 ${SHORTCUT_HINT}
-<button class="bouton bouton-secondaire" type="submit">Rechercher</button>
+${sortFields}<button class="bouton bouton-secondaire" type="submit">Rechercher</button>
 </form>
+${inventoryFilters(filters, stations, unassigned, types)}</div>
 <div id="inventaire-resultats">
 ${summary}
 ${body}
-</div>`, { exact: true, search: false });
+</div>`, { exact: true, search: false, icons: ['chevron', 'tri'] });
 }
 
 /**
@@ -543,11 +693,8 @@ ${count}`;
 `;
   } else if (entry.type === 'chip') {
     node = 'puce';
-    let what = null;
-    if (entry.change === 'changee') what = html` : ${chipCode(entry.uid)}${entry.previous ? html` (remplace ${chipCode(entry.previous)})` : null}`;
-    else if (entry.change === 'donnee') what = html` : ${chipCode(entry.uid)}`;
-    else if (entry.previous) what = html` : ${chipCode(entry.previous)}`;
-    body = html`<p class="frise-lieu">${CHIP_CHANGES[entry.change]}${what}</p>
+    // Sans numéro de puce (sans intérêt pour l'utilisateur ; il reste dans le journal).
+    body = html`<p class="frise-lieu">${CHIP_CHANGES[entry.change]}</p>
 <p class="frise-detail">${icon('puce')}<span>par ${entry.username ?? 'l\'outil d\'administration'}</span></p>
 `;
   } else {
@@ -583,22 +730,13 @@ function noMoveHint(item, entries) {
   return html`<p class="texte-doux frise-vide">${text}</p>\n`;
 }
 
-/**
- * Libellé de modification (items.js, changeLabels) : texte, ou segments dont les UID {uid} sont
- * affichés groupés, en chasse fixe. Chaque segment passe par le gabarit (échappé).
- */
-function changeLabel(label) {
-  if (!Array.isArray(label)) return label;
-  return label.map((part) => (typeof part === 'string' ? part : chipCode(part.uid)));
-}
-
 /** Carte repliable « Modifications de la fiche » (nom, propriétés, notes, puce). */
 function changesCard(changes, now) {
   const body = changes.length === 0
     ? html`<p class="texte-doux">Aucune modification depuis la création de la fiche.</p>`
     : html`<ul class="modifications-liste">
 ${changes.map((change) => html`<li>
-<p class="modification-quoi">${change.labels.map((label, i) => html`${i > 0 ? ' · ' : null}${changeLabel(label)}`)}</p>
+<p class="modification-quoi">${change.labels.map((label, i) => html`${i > 0 ? ' · ' : null}${label}`)}</p>
 <p class="modification-qui">par ${change.username ?? 'l\'outil d\'administration'} · ${timeTag(change.at, now)}</p>
 </li>
 `)}</ul>`;
@@ -697,9 +835,12 @@ ${item.properties.map(([key, value]) => html`<div><dt>${key}</dt><dd>${value}</d
     : html`<p class="notes">${item.notes}</p>`;
 
   const hasChip = item.uid_nfc !== null;
+  // Le numéro de puce n'aide pas l'utilisateur : il est replié dans « Détails techniques ».
   const identification = hasChip
-    ? html`<p class="numero-puce"><span class="etiquette">Numéro de puce</span><span class="numero-puce-droite">${chipCode(item.uid_nfc)} <a class="lien-simple" href="/items/${item.id}/puce">Changer</a></span></p>`
-    : html`<p class="texte-doux">Aucune puce. <a class="lien-simple" href="/items/${item.id}/puce">Donner une puce</a></p>`;
+    ? html`<p class="numero-puce"><span>Une puce est attribuée à cet objet.</span><a class="lien-simple" href="/items/${item.id}/puce">Changer</a></p>
+${technicalDetails([['Numéro de puce', chipCode(item.uid_nfc)], ['Numéro de fiche', String(item.id)]])}`
+    : html`<p class="texte-doux">Aucune puce. <a class="lien-simple" href="/items/${item.id}/puce">Donner une puce</a></p>
+${technicalDetails([['Numéro de fiche', String(item.id)]])}`;
 
   // Correction réussie : le message nomme le poste, lu en base (emplacement actuel de la fiche,
   // que la correction vient de fixer) ; le code ?ok= reste un code constant.
@@ -810,6 +951,8 @@ export function giveChipPage(user, { item, chips, more, owners, now }) {
   };
   // Sans puce à proposer : la liste (vide, masquée) attend la puce scannée, ajoutée en direct par
   // app.js ; sans script, « Actualiser » recharge la page.
+  // Deux puces au même poste dans la même minute : leur heure aux secondes les distingue.
+  const ambiguous = ambiguousChips(chips, now);
   const body = chips.length === 0
     ? html`<ul class="carte liste-puces" id="puces-offertes" hidden></ul>
 ${emptyState('puce', html`<p>Aucune puce inconnue pour l'instant. Scannez la nouvelle puce sur un lecteur : elle apparaîtra ici.</p>
@@ -818,8 +961,8 @@ ${emptyState('puce', html`<p>Aucune puce inconnue pour l'instant. Scannez la nou
 ${chips.map((chip, i) => html`<li class="encart" data-uid="${chip.uid}">
 <span class="encart-icone">${icon('puce')}</span>
 <div class="encart-corps">
-<p class="encart-texte">Puce ${chipCode(chip.uid)}</p>
-<p class="encart-meta">${now - Date.parse(chip.received_at) < FRESH_CHIP_MS ? html`<span class="badge badge--ok">Scannée à l'instant</span> ` : html`Scannée ${timeTag(chip.received_at, now)} · `}${chipBadge(chip)}${owners.has(chip.uid) ? ' · a déjà servi pour une autre fiche' : null}</p>
+<p class="encart-texte">Nouvelle puce · <strong>${chipPlace(chip)}</strong></p>
+<p class="encart-meta">${now - Date.parse(chip.received_at) < FRESH_CHIP_MS && !ambiguous.has(chip.uid) ? html`<span class="badge badge--ok">Scannée à l'instant</span>` : html`Scannée ${chipTimeTag(chip, now, ambiguous.has(chip.uid))}`}${owners.has(chip.uid) ? ' · a déjà servi pour une autre fiche' : null}</p>
 </div>
 <div class="groupe-boutons">
 ${choose(chip, i === 0)}
@@ -832,8 +975,8 @@ ${more ? html`<p class="resultats">Seules les ${chips.length} puces scannées le
 <h1>${title}</h1>
 <p class="sous-titre-page">${item.name}</p>
 </div>
-${AIDE.donnerPuce}<p class="intro-action">Scannez la puce sur n'importe quel lecteur, puis choisissez-la ici. <a href="${self}">Actualiser</a></p>
-${replacing ? html`<div class="panneau panneau-info" role="note"><p>Puce actuelle : ${chipCode(item.uid_nfc)}. L'historique est conservé ; les prochains scans viendront de la nouvelle puce.</p></div>\n` : null}${body}
+${AIDE.donnerPuce}<p class="intro-action">Scannez la puce sur n'importe quel lecteur, puis choisissez-la ici (la plus récente en premier). <a href="${self}">Actualiser</a></p>
+${replacing ? html`<div class="panneau panneau-info" role="note"><p>Cette fiche a déjà une puce : la nouvelle la remplacera. L'historique est conservé ; les prochains scans viendront de la nouvelle puce.</p></div>\n` : null}${body}
 <p class="alternative"><a class="lien-annuler" href="/items/${item.id}">Retour à la fiche</a></p>`, { icons: ['puce', 'associer'] });
 }
 
@@ -867,7 +1010,7 @@ export function detachChipPage(user, { item, changed = false, fallback = null })
     ? emptyState('puce', html`<p>Cette fiche n'a pas de puce : il n'y a rien à retirer.</p>
 <a class="bouton" href="/items/${item.id}">Retour à la fiche</a>`)
     : html`<div class="panneau panneau-danger">
-<p>La puce ${chipCode(item.uid_nfc)} sera détachée de cette fiche et redeviendra inconnue.${consequence}</p>
+<p>La puce sera détachée de cette fiche et redeviendra inconnue.${consequence}</p>
 <form method="post" action="/items/${item.id}/retirer-puce">
 <input type="hidden" name="csrf" value="${user.csrf}">
 <input type="hidden" name="previous" value="${item.uid_nfc}">
@@ -931,7 +1074,7 @@ const EMPTY_ROW = { key: '', value: '', error: null };
  *   en lecture seule. Son UID est dans l'adresse du formulaire, jamais dans un champ ;
  *   now : heure actuelle (ms), pour l'ancienneté du dernier scan de la puce.
  */
-export function itemFormPage(user, { item, form, errors, chip = null, now = Date.now() }) {
+export function itemFormPage(user, { item, form, errors, chip = null, now = Date.now(), types = [] }) {
   const editing = item !== null;
   let action = '/items/new';
   let cancel = '/inventaire';
@@ -953,8 +1096,8 @@ export function itemFormPage(user, { item, form, errors, chip = null, now = Date
   const rows = [...form.rows, ...Array(form.blankRows).fill(EMPTY_ROW)];
   const chipField = chip === null ? null : html`<div class="champ">
 <p class="libelle">Puce</p>
-<p class="puce-lecture">${icon('puce')}${chipCode(chip.uid)}</p>
-<p class="aide">Dernier scan : ${chipPlace(chip)}, ${timeTag(chip.received_at, now)}. Dès la création, l'objet est localisé à ce scan.</p>
+<p class="puce-lecture">${icon('puce')}Scannée ${chipWhereScanned(chip)}, ${chipTimeTag(chip, now)}</p>
+<p class="aide">Dès la création, l'objet est localisé à ce scan.</p>
 </div>
 `;
 
@@ -979,8 +1122,11 @@ ${fieldError('notes-erreur', errors.notes)}</div>
 <p class="aide" id="proprietes-aide">Par exemple «&nbsp;N° de série&nbsp;» et «&nbsp;4410278&nbsp;». Une ligne laissée vide est ignorée.</p>
 ${fieldError('proprietes-erreur', errors.properties)}<div class="proprietes-saisie">
 <div class="propriete-entete" aria-hidden="true"><span>Nom</span><span>Valeur</span></div>
-${rows.map((row, i) => propertyRow(row, i + 1))}</div>
-</fieldset>
+${rows.map((row, i) => propertyRow(row, i + 1, types.length > 0))}</div>
+${types.length === 0 ? null : html`<datalist id="types-existants">
+${types.map((type) => html`<option value="${type}"></option>
+`)}</datalist>
+`}</fieldset>
 <div class="actions-formulaire">
 <button class="bouton" type="submit">${editing ? 'Enregistrer' : 'Créer la fiche'}</button>
 <button class="bouton bouton-secondaire" type="submit" name="action" value="lignes" formnovalidate>Ajouter des lignes</button>
@@ -992,14 +1138,16 @@ ${rows.map((row, i) => propertyRow(row, i + 1))}</div>
 // Ligne de propriété n (à partir de 1) : deux champs répétés prop_key / prop_value, chacun avec
 // un libellé lu par les lecteurs d'écran (les en-têtes visibles « Nom », « Valeur » sont
 // masqués pour eux).
-function propertyRow(row, n) {
+// withTypes : sur une ligne « Type » (ou « Catégorie »), la valeur propose les types existants.
+function propertyRow(row, n, withTypes = false) {
   const errorId = `propriete-erreur-${n}`;
   const extra = row.error ? html` aria-invalid="true" aria-describedby="${errorId}"` : null;
+  const typeRow = withTypes && ['type', 'categorie'].includes(fold(row.key).trim());
   return html`<div class="propriete-ligne">
 <label class="visuellement-cache" for="prop-key-${n}">Nom de la propriété ${n}</label>
 <input id="prop-key-${n}" name="prop_key" value="${row.key}" maxlength="${MAX_PROPERTY_KEY_CHARS}" autocomplete="off"${extra}>
 <label class="visuellement-cache" for="prop-value-${n}">Valeur de la propriété ${n}</label>
-<input id="prop-value-${n}" name="prop_value" value="${row.value}" maxlength="${MAX_PROPERTY_VALUE_CHARS}" autocomplete="off"${extra}>
+<input id="prop-value-${n}" name="prop_value" value="${row.value}" maxlength="${MAX_PROPERTY_VALUE_CHARS}" autocomplete="off"${typeRow ? html` list="types-existants"` : null}${extra}>
 ${row.error ? html`<p class="erreur-champ" id="${errorId}">${row.error}</p>\n` : null}</div>
 `;
 }
@@ -1082,6 +1230,20 @@ export function readerLabel(reader) {
     return /^poste\b/i.test(reader.station_name) ? `Lecteur du ${reader.station_name}` : `Lecteur · ${reader.station_name}`;
   }
   return `Lecteur n° ${reader.id}`;
+}
+
+/**
+ * Libellés d'une liste de lecteurs : readerLabel, plus « n° X » seulement quand deux lecteurs de
+ * la liste auraient le même libellé (deux « Lecteur du Poste 2 »). Rend une fonction lecteur →
+ * libellé.
+ */
+function listReaderLabels(readers) {
+  const counts = new Map();
+  for (const reader of readers) counts.set(readerLabel(reader), (counts.get(readerLabel(reader)) ?? 0) + 1);
+  return (reader) => {
+    const label = readerLabel(reader);
+    return counts.get(label) > 1 && label !== `Lecteur n° ${reader.id}` ? `${label} n° ${reader.id}` : label;
+  };
 }
 
 const readerTrail = (reader) => [READERS_TRAIL, [`/readers/${reader.id}`, readerLabel(reader)]];
@@ -1299,12 +1461,13 @@ function stationMovementItem(move, now) {
  */
 export function stationPage(user, { station, readers, items, movements = [], deletable, now, notice = null }) {
   const active = readers.filter((reader) => reader.active === 1);
+  const labelOf = listReaderLabels(active);
   const readerList = active.length === 0
     ? html`<p class="texte-doux">Aucun lecteur à ce poste : les objets ne peuvent pas y être scannés.</p>
 <p class="carte-action"><a class="bouton bouton-secondaire bouton-petit" href="/readers/new?poste=${station.id}">${icon('ajouter')}Ajouter un lecteur</a></p>`
     : html`<ul class="lecteurs-poste">
 ${active.map((reader) => html`<li>
-<p><a class="lien-objet" href="/readers/${reader.id}">${readerLabel(reader)}</a> <span class="numero-secondaire">N°&nbsp;${reader.id}</span></p>
+<p><a class="lien-objet" href="/readers/${reader.id}">${labelOf(reader)}</a></p>
 <p class="lecteurs-poste-etat">${readerStateBadge(reader, now)}${reader.last_scan_at === null ? null : html` <span class="texte-doux">· dernier scan ${timeTag(reader.last_scan_at, now)}</span>`}</p>
 </li>
 `)}</ul>`;
@@ -1451,13 +1614,14 @@ export function readersPage(user, { readers, now }) {
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
     .map((entry) => entry.reader);
   const inactive = readers.filter((reader) => reader.active !== 1);
-  // Étape U6 : nom, poste, état en mots ; le numéro du boîtier en secondaire.
-  const table = (list, className) => html`<div class="panneau-tableau">
+  // Étape U6 : nom, poste, état en mots ; le numéro du boîtier seulement pour distinguer deux
+  // lecteurs au même libellé (listReaderLabels).
+  const table = (list, className, labelOf = listReaderLabels(list)) => html`<div class="panneau-tableau">
 <table class="tableau tableau-lecteurs ${className}">
 <thead><tr><th scope="col">Lecteur</th><th scope="col">Poste</th><th scope="col">État</th></tr></thead>
 <tbody>
 ${list.map((reader) => html`<tr>
-<td class="cellule-objet"><a class="lien-objet" href="/readers/${reader.id}">${readerLabel(reader)}</a> <span class="numero-secondaire">N°&nbsp;boîtier&nbsp;<span class="numero-boitier">${reader.id}</span></span></td>
+<td class="cellule-objet"><a class="lien-objet" href="/readers/${reader.id}">${labelOf(reader)}</a></td>
 <td data-label="Poste">${stationLink(reader.station_id, reader.station_name, 'pas de poste')}</td>
 <td data-label="État">${readerStateBadge(reader, now)}${reader.active === 1 && reader.last_scan_at !== null ? html` <span class="texte-doux">· ${timeTag(reader.last_scan_at, now)}</span>` : null}</td>
 </tr>
@@ -1562,7 +1726,7 @@ export function readerPage(user, { reader, scans, now, notice = null, stations =
 <thead><tr><th scope="col">Objet</th><th scope="col">Poste</th><th scope="col">Heure</th></tr></thead>
 <tbody>
 ${scans.map((scan) => html`<tr>
-<td>${scan.item_id === null ? html`<span class="texte-doux">puce inconnue</span> ${chipCode(scan.uid_nfc)}` : html`<a class="lien-simple" href="/items/${scan.item_id}">${scan.item_name}</a>`}</td>
+<td>${scan.item_id === null ? html`<a class="lien-simple" href="/chips/${scan.uid_nfc}/associate">puce inconnue</a>` : html`<a class="lien-simple" href="/items/${scan.item_id}">${scan.item_name}</a>`}</td>
 <td data-label="Poste">${stationLink(scan.station_id, scan.station_name)}</td>
 <td data-label="Heure">${timeTag(scan.received_at, now)}</td>
 </tr>
@@ -1813,6 +1977,40 @@ function chipPlace(chip) {
 }
 
 /**
+ * Heure du dernier scan d'une puce : ancienneté (« il y a 4 min », recalculée par app.js) ou, si
+ * exact, l'heure aux secondes (« à 14:32:05 »). Infobulle : date et heure aux secondes.
+ */
+function chipTimeTag(chip, now, exact = false) {
+  const iso = chip.received_at;
+  return exact
+    ? html`<time datetime="${iso}" title="${formatDateTimeSeconds(iso)}">à ${formatTimeSeconds(iso)}</time>`
+    : html`<time datetime="${iso}" title="${formatDateTimeSeconds(iso)}" data-age>${formatAge(iso, now)}</time>`;
+}
+
+/**
+ * Puces d'une liste qui auraient le même libellé (même lieu, même ancienneté affichée) : leurs UID,
+ * pour afficher leur heure aux secondes et lever le doute sans montrer de numéro de puce.
+ */
+function ambiguousChips(chips, now) {
+  // Même lieu, et même ancienneté affichée (« il y a 2 h » regroupe large) ou même minute (deux
+  // scans de part et d'autre d'un changement d'ancienneté).
+  const place = (chip) => (chip.station_id === null ? 'non-affecte' : chip.station_id);
+  const keys = [(chip) => `${place(chip)}|${formatAge(chip.received_at, now)}`, (chip) => `${place(chip)}|${chip.received_at.slice(0, 16)}`];
+  const ambiguous = new Set();
+  for (const key of keys) {
+    const counts = new Map();
+    for (const chip of chips) counts.set(key(chip), (counts.get(key(chip)) ?? 0) + 1);
+    for (const chip of chips) if (counts.get(key(chip)) > 1) ambiguous.add(chip.uid);
+  }
+  return ambiguous;
+}
+
+/** Même lieu dans une phrase « Scannée … » : « au poste Atelier », « par un lecteur non affecté ». */
+function chipWhereScanned(chip) {
+  return chip.station_id === null ? html`par un ${chipPlace(chip)}` : html`au poste ${chip.station_name}`;
+}
+
+/**
  * Avertissement avant de réutiliser une puce qui a déjà appartenu à une fiche
  * (chip.previous : chips.js, chipPreviousOwner), ou rien. Ses anciens scans, restés au journal,
  * seront rattachés à la nouvelle fiche (cadrage.md §3, choix 1 : « ne pas réutiliser une puce »).
@@ -1837,13 +2035,6 @@ function formatShortDay(iso) {
   return formatDateTime(iso).split(' à ')[0];
 }
 
-/** Même information en pastille (liste) : le poste, ou un lecteur non affecté (lien vers le lecteur). */
-function chipBadge(chip) {
-  return chip.station_id === null
-    ? html`<a class="lien-etat" href="/readers/${chip.reader_id}"><span class="etat etat-inconnue">lecteur non affecté</span></a>`
-    : html`<span class="etat etat-poste">${chip.station_name}</span>`;
-}
-
 /**
  * Liste des puces inconnues.
  * @param {{chips: object[], more?: boolean, now: number}} data chips, more : chips.js,
@@ -1851,24 +2042,26 @@ function chipBadge(chip) {
  */
 /** « 3 nouvelles puces », « 1 nouvelle puce » (résumé de la page, aussi produit par app.js). */
 const newChips = (n) => (n > 1 ? `${thousands(n)} nouvelles puces` : `${n} nouvelle puce`);
+/** Résumé de la liste : l'ordre est dit dès qu'il y a plusieurs puces (aussi produit par app.js). */
+const newChipsSorted = (n) => (n > 1 ? `${newChips(n)} · la plus récente en premier` : newChips(n));
 
 /**
  * Une puce inconnue en carte lisible (étape U5) : « Nouvelle puce · Poste B », puis « il y a 4 min »
- * (ou « 3 scans · dernier il y a 4 min », les scans d'une même puce étant regroupés) et le numéro
- * en petit. Deux actions : « Créer une fiche » et « Associer à une fiche existante ».
+ * (ou « 3 scans · dernier il y a 4 min », les scans d'une même puce étant regroupés), sans le
+ * numéro (sans intérêt pour l'utilisateur ; l'UID ne sert qu'aux adresses). Deux actions : « Créer une fiche » et « Associer à une fiche existante ».
  * Création rapide : avec le script, app.js remplace le lien « Créer une fiche » par un petit
  * formulaire (un nom, puis Entrée), envoyé sans quitter la page. C'est le même POST que la page
  * /chips/<UID>/new (jeton CSRF de la page compris, mêmes contrôles côté serveur). Il n'est pas
  * écrit ici : sans script il ne servirait pas, et la page garde ainsi une taille bornée.
  * Même structure que celle produite par app.js pour une puce reçue en direct.
  */
-function chipCard(chip, now) {
+function chipCard(chip, now, exact = false) {
   const many = chip.scan_count > 1;
   return html`<li class="encart puce-carte" data-uid="${chip.uid}" data-poste="${chipWhere(chip)}">
 <span class="encart-icone">${icon('puce')}</span>
 <div class="encart-corps">
 <p class="encart-texte">Nouvelle puce · <strong>${chipPlace(chip)}</strong></p>
-<p class="encart-meta"><span data-scans>${many ? `${thousands(chip.scan_count)} scans · dernier ` : ''}</span>${timeTag(chip.received_at, now)}<span class="puce-numero">N°&nbsp;<span class="uid">${chipNumber(chip.uid)}</span></span></p>
+<p class="encart-meta"><span data-scans>${many ? `${thousands(chip.scan_count)} scans · dernier ` : ''}</span>${chipTimeTag(chip, now, exact)}</p>
 </div>
 <div class="groupe-boutons puce-actions">
 <a class="bouton bouton-petit puce-creer" href="/chips/${chip.uid}/new">${icon('ajouter')}Créer une fiche</a>
@@ -1888,16 +2081,17 @@ function chipCard(chip, now) {
  */
 export function chipsPage(user, { chips, more = false, now }) {
   const empty = chips.length === 0;
+  const ambiguous = ambiguousChips(chips, now);
   const summary = more
     ? html`Plus de ${newChips(chips.length)} · les ${chips.length} plus récentes sont affichées. Traitez-les pour voir les suivantes.`
-    : newChips(chips.length);
+    : newChipsSorted(chips.length);
   return appLayout(user, 'Puces inconnues', html`<div class="entete-page entete-actions">
 <h1>Puces inconnues</h1>
 <p class="direct-etat" id="direct-etat" role="status" hidden><span class="direct-point" aria-hidden="true"></span><span class="direct-texte">En direct</span></p>
 </div>
 ${AIDE.puces}<p class="resultats" id="puces-resume"${empty ? html` hidden` : null}>${summary}</p>
 <ul class="carte liste-puces liste-puces--cartes" id="puces-inconnues" data-plus="${more ? '1' : '0'}"${empty ? html` hidden` : null}>
-${chips.map((chip) => chipCard(chip, now))}</ul>
+${chips.map((chip) => chipCard(chip, now, ambiguous.has(chip.uid)))}</ul>
 <div class="vide" id="puces-vide"${empty ? null : html` hidden`}>
 <span class="vide-icone">${icon('valide')}</span>
 <p>Aucune nouvelle puce.</p>
@@ -1927,7 +2121,7 @@ export function associateSearchPage(user, { chip, query, items, total, now }) {
 <a class="bouton" href="/chips/${chip.uid}/new">Créer une fiche</a>`);
   } else if (total === 0) {
     body = emptyState('recherche', html`<p>Aucune fiche ne correspond à «&nbsp;${query}&nbsp;».</p>
-<p class="texte-doux">Essayez une partie du nom, ou quelques caractères du numéro de sa puce actuelle.</p>`);
+<p class="texte-doux">Essayez une partie du nom ou d'une propriété (marque, numéro de série…).</p>`);
   } else {
     body = html`<div class="panneau-tableau">
 <table class="tableau tableau-association">
@@ -1947,19 +2141,19 @@ ${items.map((item) => html`<tr>
   return appLayout(user, 'Associer la puce', html`${trail([CHIPS_TRAIL], 'Associer la puce')}
 <div class="entete-page">
 <h1>Associer la puce à une fiche</h1>
-<p class="sous-titre-page">Nouvelle puce · ${chipPlace(chip)} · ${timeTag(chip.received_at, now)}<span class="puce-numero">N°&nbsp;<span class="uid">${chipNumber(chip.uid)}</span></span></p>
+<p class="sous-titre-page">Nouvelle puce · ${chipPlace(chip)} · ${chipTimeTag(chip, now)}</p>
 </div>
 ${AIDE.associerRecherche}<form class="recherche recherche--direct" method="get" action="${base}" role="search">
 ${icon('recherche')}
-<label class="visuellement-cache" for="q">Rechercher une fiche par nom, propriété ou numéro de puce</label>
-<input id="q" name="q" type="search" value="${query}" maxlength="${MAX_QUERY_CHARS}" placeholder="Nom, n° de série, numéro de puce…" autocomplete="off" spellcheck="false" aria-controls="association-resultats">
+<label class="visuellement-cache" for="q">Rechercher un objet par nom ou propriété (marque, n° de série…)</label>
+<input id="q" name="q" type="search" value="${query}" maxlength="${MAX_QUERY_CHARS}" placeholder="Nom, marque, n° de série…" autocomplete="off" spellcheck="false" aria-controls="association-resultats">
 <button class="bouton bouton-secondaire" type="submit">Rechercher</button>
 </form>
 <div id="association-resultats">
 ${summary}
 ${body}
 </div>
-${total === 0 && !searching ? null : html`<p class="alternative">L'objet n'a pas encore de fiche ? <a href="/chips/${chip.uid}/new">Créer une fiche pour cette puce</a></p>\n`}`, chipsSection);
+${total === 0 && !searching ? null : html`<p class="alternative">L'objet n'a pas encore de fiche ? <a href="/chips/${chip.uid}/new">Créer une fiche pour cette puce</a></p>\n`}${technicalDetails([['Numéro de puce', chipCode(chip.uid)]])}`, chipsSection);
 }
 
 /**
@@ -1982,11 +2176,11 @@ export function associateConfirmPage(user, { chip, item, now, changed = false, f
   // Sémantique de la vue item_locations : la plus récente des deux l'emporte. Une correction
   // manuelle postérieure au dernier scan de la puce reste donc l'emplacement après association.
   const correctionWins = item.source === 'manual' && item.at > chip.received_at;
-  // Étape U5 : une ou deux phrases, sans jargon ni numéro de puce (il est déjà, une fois, sous le
-  // titre). Où sera l'objet : au poste du dernier scan de la puce.
+  // Étape U5 : une ou deux phrases, sans jargon ni numéro de puce. Où sera l'objet : au poste du
+  // dernier scan de la puce.
   let where = chip.station_id === null
-    ? html`L'objet sera localisé là où la puce a été scannée ${timeTag(chip.received_at, now)} (${chipPlace(chip)}).`
-    : html`L'objet sera localisé à ${chip.station_name}, où la puce a été scannée ${timeTag(chip.received_at, now)}.`;
+    ? html`L'objet sera localisé là où la puce a été scannée ${chipTimeTag(chip, now)} (${chipPlace(chip)}).`
+    : html`L'objet sera localisé à ${chip.station_name}, où la puce a été scannée ${chipTimeTag(chip, now)}.`;
   if (correctionWins) where = html`L'objet reste à ${item.station_name}, où il a été corrigé à la main, jusqu'au prochain scan de la puce.`;
   const explanation = replacing
     ? html`<p><strong>«&nbsp;<span class="nom-confirme">${item.name}</span>&nbsp;» a déjà une puce.</strong> La nouvelle la remplacera, et l'ancienne redeviendra une puce inconnue.</p>
@@ -1996,7 +2190,7 @@ export function associateConfirmPage(user, { chip, item, now, changed = false, f
   return appLayout(user, title, html`${trail(parents, title)}
 <div class="entete-page">
 <h1>${title}</h1>
-<p class="sous-titre-page">${item.name} · nouvelle puce<span class="puce-numero">N°&nbsp;<span class="uid">${chipNumber(chip.uid)}</span></span></p>
+<p class="sous-titre-page">${item.name} · nouvelle puce scannée ${chipWhereScanned(chip)}</p>
 </div>
 ${AIDE.associerConfirmation}${changed ? html`<p class="erreur" role="alert">La fiche a changé de puce depuis l'affichage de la page précédente : rien n'a été modifié. Vérifiez ci-dessous, puis confirmez à nouveau.</p>\n` : null}${reuseWarning(chip)}<div class="panneau ${replacing ? 'panneau-danger' : 'panneau-info'}">
 ${explanation}
@@ -2042,19 +2236,18 @@ export function chipKnownPage(user, { uid, itemId }) {
 
 /**
  * Puce inconnue pour GET /api/puces-inconnues (sérialisée en JSON par web.js, affichée par
- * app.js avec textContent). Le numéro sert aux adresses /chips/<UID>/… ; il n'est donné qu'aux
- * comptes connectés, comme sur la page « Puces inconnues ».
+ * app.js avec textContent). L'UID sert seulement aux adresses /chips/<UID>/… (il n'est pas
+ * affiché) ; il n'est donné qu'aux comptes connectés, comme sur la page « Puces inconnues ».
  */
 export function chipResult(chip, now) {
   return {
     uid: chip.uid,
-    numero: chipNumber(chip.uid),
     poste: chip.station_id === null ? null : chip.station_name,
     lecteur: chip.reader_id,
     scans: chip.scan_count,
     iso: chip.received_at,
     texte: formatAge(chip.received_at, now),
-    exacte: formatDateTime(chip.received_at),
+    exacte: formatDateTimeSeconds(chip.received_at),
   };
 }
 
@@ -2117,12 +2310,12 @@ const chipWhere = (chip) => (chip.station_id === null ? 'lecteur non affecté' :
  * Une puce inconnue de « À traiter » (même structure que celle produite par app.js) :
  * « Nouvelle puce · Réception », sans préposition devant le nom du poste (« au Réception »).
  */
-function chipToDo(chip, now) {
+function chipToDo(chip, now, exact = false) {
   return html`<li class="encart encart--empile">
 <span class="encart-icone">${icon('puce')}</span>
 <div class="encart-corps">
 <p class="encart-texte">Nouvelle puce · <strong>${chipWhere(chip)}</strong></p>
-<p class="encart-meta">${timeTag(chip.received_at, now)}</p>
+<p class="encart-meta">${chipTimeTag(chip, now, exact)}</p>
 </div>
 <div class="groupe-boutons">
 <a class="bouton bouton-petit" href="/chips/${chip.uid}/new">${icon('ajouter')}Créer une fiche</a>
@@ -2141,7 +2334,7 @@ ${icon('valide')}
 </div>`;
   }
   return html`<ul class="encart-liste">
-${chips.map((chip) => chipToDo(chip, now))}</ul>
+${((ambiguous) => chips.map((chip) => chipToDo(chip, now, ambiguous.has(chip.uid))))(ambiguousChips(chips, now))}</ul>
 <p class="voir-tout"><a href="/chips">${total === 1 ? 'Voir la nouvelle puce' : `Voir les ${thousands(total)} nouvelles puces`}${icon('chevron')}</a></p>`;
 }
 

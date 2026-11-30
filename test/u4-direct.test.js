@@ -429,10 +429,10 @@ test('/api/puces-inconnues : session, origine, n borné ; numéros et poste des 
   assert.equal(res.headers['cache-control'], 'no-store');
   const data = JSON.parse(res.body);
   assert.equal(data.total, 1); // CAFE0001 (DEADBEEF a reçu une fiche)
-  assert.deepEqual(Object.keys(data.puces[0]).sort(), ['exacte', 'iso', 'lecteur', 'numero', 'poste', 'scans', 'texte', 'uid']);
+  assert.deepEqual(Object.keys(data.puces[0]).sort(), ['exacte', 'iso', 'lecteur', 'poste', 'scans', 'texte', 'uid']);
   assert.ok(Number.isSafeInteger(data.puces[0].scans) && data.puces[0].scans >= 1); // étape U5 : scans regroupés
   assert.equal(data.puces[0].uid, 'CAFE0001');
-  assert.equal(data.puces[0].numero, 'CA FE 00 01');
+  assert.equal(Object.hasOwn(data.puces[0], 'numero'), false); // numéro groupé plus envoyé : il n'est plus affiché
   assert.ok(['Poste A', 'Poste B'].includes(data.puces[0].poste));
   assert.equal(data.puces[0].texte, 'à l\'instant');
 });

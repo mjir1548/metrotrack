@@ -102,6 +102,7 @@
   --ic-lg: 20px;
   --trait-epais: 1.5px;
   --largeur-menu: 240px;
+  --largeur-recherche: 680px;   /* barre de recherche de page et filtres de l'inventaire */
   --largeur-panneau: 520px;
   --largeur-toast: 380px;
   /* Accueil et direct (étape U4) */
@@ -821,6 +822,29 @@ a.logo:focus-visible { border-radius: var(--r-md); }
 .cellule-actions { text-align: right; white-space: nowrap; }
 .tableau-inventaire th:nth-child(1) { width: 46%; }
 .tableau-inventaire th:nth-child(2) { width: 34%; }
+.tableau-inventaire--type th:nth-child(1) { width: 34%; }
+.tableau-inventaire--type th:nth-child(2) { width: 18%; }
+.tableau-inventaire--type th:nth-child(3) { width: 28%; }
+/* En-têtes triables (inventaire) : liens discrets, du style des en-têtes. Le tri actif est dit
+   par le chevron pivoté (haut : croissant, bas : décroissant) ET par le texte plus foncé
+   (aria-sort pour les lecteurs d'écran) ; chevron atténué sur les colonnes inactives. */
+.tableau th a.tri {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--e-1);
+  min-height: var(--e-6);
+  color: inherit;
+  text-decoration: none;
+}
+.tableau th a.tri:hover { color: var(--texte); text-decoration: underline; text-decoration-thickness: 1px; }
+.tableau th[aria-sort] { color: var(--texte); }
+.tri-icone { display: inline-flex; color: var(--accent); }
+.tri-icone .ic { width: var(--ic-xs); height: var(--ic-xs); transition: transform var(--d-rapide); }
+.tri-icone--asc .ic { transform: rotate(-90deg); }
+.tri-icone--desc .ic { transform: rotate(90deg); }
+.tri-icone--aucun { color: var(--texte-doux); }
+a.tri:hover .tri-icone--aucun,
+a.tri:focus-visible .tri-icone--aucun { color: var(--texte); }
 /* Fiche poste : la désignation du lecteur ne se coupe pas mot par mot dans une colonne étroite. */
 .tableau-lecteurs-poste td:first-child { min-width: 8.5rem; }
 .tableau-lecteurs-poste th { white-space: normal; }
@@ -843,7 +867,7 @@ a.logo:focus-visible { border-radius: var(--r-md); }
   display: flex;
   align-items: center;
   gap: var(--e-3);
-  max-width: 680px;
+  max-width: var(--largeur-recherche);
   height: 56px;
   padding: 0 var(--e-2) 0 var(--e-5);
   background: var(--carte);
@@ -870,6 +894,28 @@ a.logo:focus-visible { border-radius: var(--r-md); }
 .recherche input::placeholder { color: var(--texte-doux); opacity: 1; }
 .recherche input:focus-visible { outline: none; box-shadow: none; border-color: transparent; }
 .recherche .bouton { border-radius: var(--r-pilule); }
+
+/* Filtres de l'inventaire : une ligne de listes sous la barre de recherche, à sa largeur,
+   libellés visibles au-dessus. Le bouton « Filtrer » ne sert que sans script (avec app.js,
+   chaque changement de liste applique le filtre). */
+.filtres {
+  max-width: var(--largeur-recherche);
+  margin-top: var(--e-4);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--e-3) var(--e-4);
+}
+.filtre {
+  display: flex;
+  flex: 1 1 10rem;
+  flex-direction: column;
+  gap: var(--e-1);
+  min-width: 0;
+}
+.filtre label { color: var(--texte-doux); font-size: var(--t-sm); font-weight: 600; }
+.filtre select { min-height: var(--hauteur-bouton); padding: var(--e-2) var(--e-3); cursor: pointer; }
+.js .filtres-appliquer { display: none; }
 
 /* --------------------------------------------------------------------------
    11. Formulaires
@@ -1274,11 +1320,6 @@ select:focus-visible {
 .puce-carte .encart-texte { font-size: var(--t-md); font-weight: 500; }
 .puce-carte .encart-texte strong { font-family: var(--police-titre); font-weight: 600; }
 .puce-carte .encart-texte .badge { margin-left: var(--e-1); vertical-align: middle; }
-/* Numéro de la puce : en petit, groupé, en chasse fixe, secondaire. */
-.puce-numero { margin-left: var(--e-3); color: var(--texte-doux); font-size: var(--t-xs); }
-.puce-numero .uid { font-size: var(--t-xs); font-weight: 400; color: var(--texte-doux); }
-.sous-titre-page .puce-numero { font-size: var(--t-sm); }
-.sous-titre-page .puce-numero .uid { font-size: var(--t-sm); }
 .puce-actions [hidden],
 #puces-vide[hidden],
 #puces-inconnues[hidden],
@@ -1630,9 +1671,17 @@ details.aide-page > summary:focus-visible {
   flex-wrap: wrap;
   gap: var(--e-2) var(--e-4);
 }
-.numero-puce-droite { display: inline-flex; align-items: baseline; gap: var(--e-3); }
-.numero-puce .uid { color: var(--texte-doux); font-size: var(--t-sm); letter-spacing: 0.02em; }
 .numero-puce .lien-simple { font-size: var(--t-sm); font-weight: 500; }
+
+/* « Détails techniques » : repliés, en petit, couleur secondaire (dépannage seulement). */
+.details-techniques { margin-top: var(--e-4); color: var(--texte-doux); font-size: var(--t-sm); }
+.details-techniques > summary { width: fit-content; cursor: pointer; font-weight: 500; }
+.details-techniques > summary:hover { color: var(--texte); }
+.details-techniques dl { display: grid; gap: var(--e-1); margin: var(--e-2) 0 0; }
+.details-techniques dl > div { display: flex; flex-wrap: wrap; gap: var(--e-1) var(--e-3); }
+.details-techniques dt { font-weight: 600; }
+.details-techniques dd { margin: 0; overflow-wrap: anywhere; }
+.details-techniques .uid { letter-spacing: 0.02em; }
 .entete-action { margin-top: var(--e-4); }
 
 /* Frise : jour en gras, heure en dessous ; correction à la main (encadré pointillé, icône main
@@ -2160,8 +2209,6 @@ details.modifications > summary:hover { background: var(--voile); }
 .etat-lecteur--silencieux { color: var(--attention-texte); }
 .etat-lecteur--jamais,
 .etat-lecteur--desactive { color: var(--texte-doux); }
-.numero-secondaire { color: var(--texte-doux); font-size: var(--t-xs); font-weight: 400; white-space: nowrap; }
-.numero-secondaire .numero-boitier { font-size: var(--t-xs); }
 .lecteurs-desactives { margin-top: var(--e-8); }
 .lecteurs-desactives > summary { margin-bottom: var(--e-3); color: var(--texte-doux); font-weight: 600; cursor: pointer; }
 .lecteurs-desactives[open] > summary { color: var(--texte); }
@@ -2549,6 +2596,29 @@ details.modifications > summary:hover { background: var(--voile); }
     font-weight: 600;
   }
   .tableau td[data-label] > * { min-width: 0; }
+  /* Filtres de l'inventaire : empilés, pleine largeur. */
+  .filtre { flex-basis: 100%; }
+  .filtres-appliquer { width: 100%; }
+  /* Inventaire : les en-têtes triables restent visibles, en une ligne de liens au-dessus de la
+     liste (sinon leurs liens seraient atteignables au clavier tout en étant invisibles). */
+  .tableau-inventaire thead {
+    position: static;
+    display: block;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip: auto;
+    border-bottom: 1px solid var(--bordure);
+  }
+  .tableau-inventaire thead tr { display: flex; flex-wrap: wrap; gap: var(--e-1) var(--e-5); border-bottom: 0; }
+  .tableau-inventaire th,
+  .tableau-inventaire th:nth-child(1),
+  .tableau-inventaire th:nth-child(2),
+  .tableau-inventaire--type th:nth-child(3),
+  .panneau-tableau .tableau-inventaire th:first-child,
+  .panneau-tableau .tableau-inventaire th:last-child { width: auto; padding: var(--e-1) 0; border-bottom: 0; }
+  /* Zones tactiles des en-têtes triables : au moins 24 px. */
+  .tableau th a.tri { min-height: var(--hauteur-bouton-petit); }
   .carte .tableau tr { padding-left: 0; padding-right: 0; }
   .cellule-actions { text-align: left; }
   .encart { grid-template-columns: 40px minmax(0, 1fr); }

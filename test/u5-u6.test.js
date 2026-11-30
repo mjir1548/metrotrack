@@ -109,8 +109,8 @@ test('U5 : scans d\'une même puce regroupés en une carte « Nouvelle puce · p
   assert.ok(cards[0].startsWith(' data-uid="AA000002" data-poste="Poste A"'), 'la plus récente en tête');
   assert.ok(cards[1].includes('<p class="encart-texte">Nouvelle puce · <strong>Poste B</strong></p>'));
   assert.ok(cards[1].includes('<span data-scans>3 scans · dernier </span><time'));
-  assert.ok(cards[1].includes('<span class="puce-numero">N°&nbsp;<span class="uid">AA 00 00 01</span></span>'));
-  assert.ok(res.body.includes('<p class="resultats" id="puces-resume">2 nouvelles puces</p>'));
+  assert.ok(!cards[1].includes('AA 00 00 01'), 'numéro de puce non affiché');
+  assert.ok(res.body.includes('<p class="resultats" id="puces-resume">2 nouvelles puces · la plus récente en premier</p>'));
   assert.ok(res.body.includes('<div class="vide" id="puces-vide" hidden>'), 'état vide présent, caché');
   assert.ok(res.body.includes('id="direct-etat"'), 'indicateur « En direct »');
 });
@@ -151,7 +151,7 @@ test('U5 : liste vide → « Aucune nouvelle puce. Quand une puce inconnue est s
   assert.ok(res.body.includes('id="puces-inconnues" data-plus="0" hidden>'));
 });
 
-test('U5 : avertissements d\'association en deux phrases au plus, numéro de puce une seule fois', async () => {
+test('U5 : avertissements d\'association en deux phrases au plus, sans numéro de puce', async () => {
   assert.equal((await frame(1, 'AA000003')).status, 204);
   const item = db.prepare("SELECT id FROM items WHERE name = 'Oscilloscope'").get().id;
   const res = await page(`/chips/AA000003/associate/${item}`);
@@ -160,7 +160,7 @@ test('U5 : avertissements d\'association en deux phrases au plus, numéro de puc
   assert.ok(panel, 'deux paragraphes');
   assert.equal(panel[1].replace(/<[^>]+>/g, ''), '«&nbsp;Oscilloscope&nbsp;» a déjà une puce. La nouvelle la remplacera, et l\'ancienne redeviendra une puce inconnue.');
   assert.match(panel[2], /^L'objet sera localisé à Poste A, où la puce a été scannée <time/);
-  assert.equal(res.body.split('AA 00 00 03').length - 1, 1, 'numéro de la nouvelle puce une seule fois');
+  assert.ok(!res.body.includes('AA 00 00 03'), 'aucun numéro de la nouvelle puce');
   assert.ok(!res.body.includes('AA 00 00 02'), 'aucun numéro de l\'ancienne puce');
 });
 
